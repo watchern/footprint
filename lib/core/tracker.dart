@@ -125,7 +125,17 @@ class Tracker extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 停止并落库。返回保存后的 Session；点数不足时返回 null。
+  /// 判断本次记录是否值得落库：点数足够、时长有效、且有实际里程。
+  /// 抽成纯函数便于测试「原地不动（0 米）不保存」的规则。
+  static bool shouldSave({
+    required int pointCount,
+    required double distanceMeters,
+    required int durationSeconds,
+    required bool hasStart,
+  }) =>
+      hasStart && pointCount >= 2 && distanceMeters > 0 && durationSeconds > 0;
+
+  /// 停止并落库。返回保存后的 Session；点数不足或累计里程为 0 时返回 null。
   Future<Session?> stop() async {
     // 停止前再采一次最新定位，避免轨迹终点漏在最后一个采样周期之外。
     final lastKnown = _currentPosition?.call();
@@ -138,20 +148,32 @@ class Tracker extends ChangeNotifier {
     final pts = List<TrackPoint>.from(points);
     final dist = distance;
     final maxSp = maxSpeed;
+
+    // 无论是否落库，都先无条件重置本次记录状态，
+    // 否则「零里程不保存」时残留的距离/点数会污染下一次记录。
     type = null;
     startTime = null;
     currentWgs = null;
     currentSpeed = null;
     points.clear();
+    distance = 0;
+    maxSpeed = 0;
     notifyListeners();
 
-    if (start == null || pts.length < 2) return null;
+    // 点数不足、时长无效、累计里程为 0（原地未移动）都不保存
     final ended = DateTime.now();
-    final dur = ended.difference(start).inSeconds;
-    if (dur <= 0) return null;
+    final dur = start == null ? 0 : ended.difference(start).inSeconds;
+    if (!shouldSave(
+      pointCount: pts.length,
+      distanceMeters: dist,
+      durationSeconds: dur,
+      hasStart: start != null,
+    )) {
+      return null;
+    }
     final s = Session(
       type: t,
-      startedAt: start.millisecondsSinceEpoch,
+      startedAt: start!.millisecondsSinceEpoch,
       endedAt: ended.millisecondsSinceEpoch,
       distance: dist,
       duration: dur,
@@ -160,8 +182,6 @@ class Tracker extends ChangeNotifier {
       pointCount: pts.length,
     );
     final saved = await AppDb.insertSession(s, pts);
-    distance = 0;
-    maxSpeed = 0;
     _revision++;
     notifyListeners();
     return saved;

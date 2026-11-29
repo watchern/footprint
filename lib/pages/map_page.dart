@@ -198,7 +198,7 @@ class _MapPageState extends State<MapPage> {
             content: Text(session != null
                 ? '已保存：${typeNameOf(session.type)} '
                     '${(session.distance / 1000).toStringAsFixed(2)} km'
-                : '有效轨迹点不足，本次记录未保存')),
+                : '未产生有效里程，本次记录未保存')),
       );
       return;
     }
