@@ -5,11 +5,10 @@ import '../core/scale.dart';
 
 /// 左上角海拔卡片：半透明、避免遮挡地图。
 ///
-/// 收起：海拔数值 + 「海拔」标签 + 展开箭头，纵向排列。
-/// 展开：三列并排——每列「数值在上、标签在下」：
-///   海拔(m) | 速度(km/h) | 里程
-///   海拔    | 速度       | 里程
-/// 底部一行是运动模式切换，当前模式与底部控制条同步。
+/// 收起：海拔数值 / 海拔 / 展开箭头，纵向居中。
+/// 展开：三列并排，每列「数值在上、标签在下」且居中：
+///   海拔 | 速度 | 里程
+/// 底部一行是运动模式切换（无对勾，仅靠反色表示选中）。
 class AltitudePanel extends StatelessWidget {
   final double? altitude;
   final bool expanded;
@@ -44,9 +43,8 @@ class AltitudePanel extends StatelessWidget {
         ),
       ],
     );
-    // 数值字号收敛，避免面板过于抢眼
     final valueStyle = TextStyle(
-      fontSize: 14,
+      fontSize: 12,
       fontWeight: FontWeight.w700,
       color: color.onSurface,
     );
@@ -60,6 +58,7 @@ class AltitudePanel extends StatelessWidget {
           decoration: decoration,
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Text(formatAltitudeValue(altitude), style: valueStyle),
               Text('海拔', style: labelStyle),
@@ -71,15 +70,16 @@ class AltitudePanel extends StatelessWidget {
       );
     }
 
-    return Container(
-      width: 282,
-      padding: const EdgeInsets.fromLTRB(10, 6, 6, 4),
-      decoration: decoration,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        // 顶部：三列数值 + 标签，点击可收起
-        GestureDetector(
-          onTap: onToggleExpanded,
-          child: Row(
+    // 整块可点击收起；子级 ChoiceChip 自己消费选择事件，不会触发父级收起
+    return GestureDetector(
+      onTap: onToggleExpanded,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+        decoration: decoration,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          // 三列：数值在上、标签在下，均居中
+          Row(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _metric(formatAltitudeValue(altitude), '海拔', valueStyle, labelStyle),
@@ -87,54 +87,55 @@ class AltitudePanel extends StatelessWidget {
               _metric(formatSpeedKmh(speed), '速度', valueStyle, labelStyle),
               _divider(color),
               _metric(formatScaleMetric(distance), '里程', valueStyle, labelStyle),
-              const Spacer(),
-              Icon(Icons.keyboard_arrow_up,
-                  size: 16, color: color.primary),
             ],
           ),
-        ),
-        const SizedBox(height: 3),
-        // 底部：运动模式切换
-        Row(children: [
-          for (final e in typeNames.entries)
-            Padding(
-              padding: const EdgeInsets.only(right: 2),
-              child: ChoiceChip(
-                label: Text(e.value, style: const TextStyle(fontSize: 10)),
-                selected: type == e.key,
-                selectedColor:
-                    Color(typeColors[e.key]!).withValues(alpha: 0.22),
-                visualDensity: VisualDensity.compact,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-                onSelected: (_) => onTypeChanged(e.key),
+          const SizedBox(height: 3),
+          // 运动模式切换：无对勾，仅反色表示选中
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            for (final e in typeNames.entries)
+              Padding(
+                padding: const EdgeInsets.only(right: 3),
+                child: ChoiceChip(
+                  label: Text(e.value, style: const TextStyle(fontSize: 10)),
+                  selected: type == e.key,
+                  showCheckmark: false,
+                  selectedColor:
+                      Color(typeColors[e.key]!).withValues(alpha: 0.22),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                  onSelected: (_) => onTypeChanged(e.key),
+                ),
               ),
-            ),
+          ]),
         ]),
-      ]),
+      ),
     );
   }
 
-  /// 单列指标：数值在上、标签在下
+  /// 单列指标：数值在上、标签在下，整体居中对齐
   Widget _metric(
     String value,
     String label,
     TextStyle valueStyle,
     TextStyle labelStyle,
   ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(value, style: valueStyle),
-        Text(label, style: labelStyle),
-      ],
+    return SizedBox(
+      width: 58,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(value, style: valueStyle),
+          Text(label, style: labelStyle),
+        ],
+      ),
     );
   }
 
   Widget _divider(ColorScheme color) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Container(
           width: 1,
           height: 26,

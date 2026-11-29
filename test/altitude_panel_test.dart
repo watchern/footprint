@@ -40,7 +40,7 @@ void main() {
     expect(toggled, isTrue);
   });
 
-  testWidgets('展开时显示速度里程与三个运动模式，当前模式默认选中', (tester) async {
+  testWidgets('展开时显示速度里程与三个运动模式，无收起箭头与对勾', (tester) async {
     await tester.pumpWidget(wrap(panel(expanded: true, type: 'walk')));
 
     expect(find.text('30m'), findsOneWidget);
@@ -49,16 +49,20 @@ void main() {
     expect(find.text('3.6 km/h'), findsOneWidget);
     expect(find.text('里程'), findsOneWidget);
     expect(find.text('12 m'), findsOneWidget);
-    expect(find.byIcon(Icons.keyboard_arrow_up), findsOneWidget);
+    // 展开后无收起箭头
+    expect(find.byIcon(Icons.keyboard_arrow_up), findsNothing);
 
     final chips = find.byType(ChoiceChip);
     expect(chips, findsNWidgets(3));
+    for (int i = 0; i < 3; i++) {
+      expect(tester.widget<ChoiceChip>(chips.at(i)).showCheckmark, isFalse);
+    }
     expect(tester.widget<ChoiceChip>(chips.at(0)).selected, isTrue);
     expect(tester.widget<ChoiceChip>(chips.at(1)).selected, isFalse);
     expect(tester.widget<ChoiceChip>(chips.at(2)).selected, isFalse);
   });
 
-  testWidgets('点击运动模式回传对应类型，点击收起箭头回传折叠', (tester) async {
+  testWidgets('点击运动模式回传类型，点击面板收起', (tester) async {
     String? chosen;
     var toggled = false;
     await tester.pumpWidget(wrap(panel(
@@ -70,8 +74,16 @@ void main() {
 
     await tester.tap(find.byType(ChoiceChip).at(1));
     expect(chosen, 'bike');
+    // 选择 chip 不应触发收起
+    expect(toggled, isFalse);
 
-    await tester.tap(find.byIcon(Icons.keyboard_arrow_up));
+    await tester.tap(find.text('海拔'));
     expect(toggled, isTrue);
+  });
+
+  testWidgets('数值字号已收敛到 12', (tester) async {
+    await tester.pumpWidget(wrap(panel(expanded: true, type: 'walk')));
+    final text = tester.widget<Text>(find.text('30m'));
+    expect(text.style?.fontSize, 12);
   });
 }

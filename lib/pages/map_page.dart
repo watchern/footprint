@@ -420,10 +420,8 @@ class _MapPageState extends State<MapPage> {
           child: Center(
             child: _RecordBar(
               recording: recording,
-              type: _recordType,
               elapsed: tracker.elapsedSeconds,
               distance: tracker.distance,
-              onTypeChanged: _changeRecordType,
               onToggle: _toggleRecord,
             ),
           ),
@@ -433,21 +431,18 @@ class _MapPageState extends State<MapPage> {
   }
 }
 
-/// 底部记录控制条：未记录时选择出行方式，记录中显示实时数据
+/// 底部记录控制条：未记录时只显示圆形启动按钮，记录中显示实时数据 + 停止按钮。
+/// 运动模式已移到左上角海拔面板。
 class _RecordBar extends StatelessWidget {
   final bool recording;
-  final String type;
   final int elapsed;
   final double distance;
-  final ValueChanged<String> onTypeChanged;
   final VoidCallback onToggle;
 
   const _RecordBar({
     required this.recording,
-    required this.type,
     required this.elapsed,
     required this.distance,
-    required this.onTypeChanged,
     required this.onToggle,
   });
 
@@ -460,11 +455,25 @@ class _RecordBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
+    final color = Theme.of(context).colorScheme;
+
+    // 未记录：只显示一个圆形启动按钮，运动模式已在左上角面板选择
+    if (!recording) {
+      return FloatingActionButton(
+        heroTag: 'startRecord',
+        onPressed: onToggle,
+        backgroundColor: color.primary,
+        foregroundColor: Colors.white,
+        tooltip: '开始记录',
+        child: const Icon(Icons.play_arrow, size: 28),
+      );
+    }
+
+    // 记录中：胶囊显示实时时长与里程 + 停止按钮
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.95),
+        color: color.surface.withValues(alpha: 0.95),
         borderRadius: BorderRadius.circular(28),
         boxShadow: [
           BoxShadow(
@@ -474,58 +483,34 @@ class _RecordBar extends StatelessWidget {
           ),
         ],
       ),
-      child: recording
-          ? Row(mainAxisSize: MainAxisSize.min, children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Row(children: [
-                  Text(_fmtDur(elapsed),
-                      style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w500)),
-                  const SizedBox(width: 10),
-                  Text('${(distance / 1000).toStringAsFixed(2)} km',
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500,
-                          color: primary)),
-                ]),
-              ),
-              const SizedBox(width: 4),
-              // 用普通 FilledButton + 单一子组件，保证图标在圆内居中
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Colors.white,
-                  shape: const CircleBorder(),
-                  padding: const EdgeInsets.all(12),
-                  minimumSize: const Size(46, 46),
-                ),
-                onPressed: onToggle,
-                child: const Icon(Icons.stop, size: 22),
-              ),
-            ])
-          : Row(mainAxisSize: MainAxisSize.min, children: [
-              for (final e in typeNames.entries)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: ChoiceChip(
-                    label: Text(e.value, style: const TextStyle(fontSize: 13)),
-                    selected: type == e.key,
-                    selectedColor: Color(typeColors[e.key]!).withValues(alpha: 0.22),
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) => onTypeChanged(e.key),
-                  ),
-                ),
-              const SizedBox(width: 4),
-              FloatingActionButton.small(
-                heroTag: 'startRecord',
-                onPressed: onToggle,
-                backgroundColor: primary,
-                foregroundColor: Colors.white,
-                tooltip: '开始记录',
-                child: const Icon(Icons.play_arrow),
-              ),
-            ]),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(children: [
+            Text(_fmtDur(elapsed),
+                style: const TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w500)),
+            const SizedBox(width: 10),
+            Text('${(distance / 1000).toStringAsFixed(2)} km',
+                style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    color: color.primary)),
+          ]),
+        ),
+        const SizedBox(width: 4),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: color.error,
+            foregroundColor: Colors.white,
+            shape: const CircleBorder(),
+            padding: const EdgeInsets.all(12),
+            minimumSize: const Size(46, 46),
+          ),
+          onPressed: onToggle,
+          child: const Icon(Icons.stop, size: 22),
+        ),
+      ]),
     );
   }
 }
