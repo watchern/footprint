@@ -18,6 +18,7 @@ import '../core/tile_source.dart';
 import '../core/tracker.dart';
 import '../widgets/altitude_panel.dart';
 import '../widgets/map_overlays.dart';
+import '../widgets/track_range_chip.dart';
 import 'map_settings_page.dart';
 
 /// 依据坐标系统一转换：数据库存 WGS-84，渲染时按底图坐标系换算
@@ -528,55 +529,6 @@ class _MapPageState extends State<MapPage> {
           IconButton(
               icon: const Icon(Icons.refresh), tooltip: '刷新', onPressed: _refresh),
         ],
-        // 仅在全览状态下显示时间周期选择
-        bottom: (_showTracks && _trackRange != null)
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(46),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: InkWell(
-                      onTap: _openRangeSheet,
-                      borderRadius: BorderRadius.circular(18),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.secondaryContainer,
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.date_range,
-                                size: 16,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSecondaryContainer),
-                            const SizedBox(width: 6),
-                            Text(
-                              formatRangeLabel(_trackRange!),
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSecondaryContainer),
-                            ),
-                            const SizedBox(width: 4),
-                            Icon(Icons.expand_more,
-                                size: 16,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSecondaryContainer),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              )
-            : null,
       ),
       body: Stack(children: [
         FlutterMap(
@@ -620,6 +572,20 @@ class _MapPageState extends State<MapPage> {
             onTypeChanged: _changeRecordType,
           ),
         ),
+
+        // 顶部中央：全览状态下的时间范围悬浮条（海拔展开时下移避让）
+        if (_showTracks && _trackRange != null)
+          Positioned(
+            top: _altitudeExpanded ? 92 : 12,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: TrackRangeChip(
+                label: formatRangeLabel(_trackRange!),
+                onTap: _openRangeSheet,
+              ),
+            ),
+          ),
 
         // 右下角：定位到当前位置
         Positioned(

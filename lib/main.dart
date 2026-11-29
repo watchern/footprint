@@ -28,6 +28,7 @@ class LocalFootprintsApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = ColorScheme.fromSeed(seedColor: const Color(0xFF0F6E56));
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => Tracker()),
@@ -39,8 +40,25 @@ class LocalFootprintsApp extends StatelessWidget {
         title: '本地足迹',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0F6E56)),
+          colorScheme: colorScheme,
           useMaterial3: true,
+          // 紧凑标题栏：给地图留出更多垂直空间
+          appBarTheme: AppBarTheme(
+            toolbarHeight: 42,
+            titleTextStyle: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: colorScheme.onSurface,
+            ),
+            iconTheme: IconThemeData(size: 22, color: colorScheme.onSurface),
+          ),
+          // 紧凑底部导航：减小整体高度与标签字号
+          navigationBarTheme: NavigationBarThemeData(
+            height: 52,
+            labelTextStyle: WidgetStateProperty.all(
+              const TextStyle(fontSize: 10, height: 1.1),
+            ),
+          ),
         ),
         home: const HomeShell(),
       ),
