@@ -112,8 +112,13 @@ class _SessionDetailState extends State<SessionDetail> {
           child: _loaded && gcj.length >= 2
               ? FlutterMap(
                   options: MapOptions(
-                    initialCenter: gcj[gcj.length ~/ 2],
-                    initialZoom: 15,
+                    // 按整条轨迹的地理范围自适应缩放居中，便于直接看全
+                    initialCenter: LatLngBounds.fromPoints(gcj).center,
+                    initialCameraFit: CameraFit.bounds(
+                      bounds: LatLngBounds.fromPoints(gcj),
+                      padding: const EdgeInsets.all(32),
+                      maxZoom: 15,
+                    ),
                     maxZoom: offlineZoomLimit(
                       offline?.maxZoom,
                       settings.effectiveSource.maxZoom,
@@ -146,13 +151,13 @@ class _SessionDetailState extends State<SessionDetail> {
             child: SingleChildScrollView(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(startStr,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
                 const SizedBox(height: 16),
                 Row(children: [
-                  Expanded(child: _cell('${(s.distance / 1000).toStringAsFixed(2)} km', '里程')),
+                  Expanded(child: _cell('${(s.distance / 1000).toStringAsFixed(2)}km', '里程')),
                   Expanded(child: _cell(_fmtDur(s.duration), '时长')),
-                  Expanded(child: _cell(kmh(s.avgSpeed).toStringAsFixed(1), '均速 km/h')),
-                  Expanded(child: _cell(kmh(s.maxSpeed).toStringAsFixed(1), '最高 km/h')),
+                  Expanded(child: _cell('${kmh(s.avgSpeed).toStringAsFixed(1)}km/h', '均速')),
+                  Expanded(child: _cell('${kmh(s.maxSpeed).toStringAsFixed(1)}km/h', '最高')),
                 ]),
                 const SizedBox(height: 12),
                 Text('${s.pointCount} 个轨迹点',
@@ -165,9 +170,17 @@ class _SessionDetailState extends State<SessionDetail> {
     );
   }
 
-  Widget _cell(String value, String label) => Column(children: [
-        Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500)),
-        const SizedBox(height: 4),
-        Text(label, style: const TextStyle(fontSize: 12, color: Colors.black54)),
-      ]);
+  Widget _cell(String value, String label) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(value,
+                maxLines: 1,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+          ),
+          const SizedBox(height: 3),
+          Text(label, style: const TextStyle(fontSize: 10, color: Colors.black54)),
+        ],
+      );
 }

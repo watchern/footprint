@@ -46,6 +46,9 @@ class _MapPageState extends State<MapPage> {
   /// 左上角海拔面板是否展开运动模式切换
   bool _altitudeExpanded = false;
 
+  /// 是否显示历史轨迹线：默认不显示，点「全览所有轨迹」才显示，刷新清除。
+  bool _showTracks = false;
+
   /// 统一切换运动类型：记录中同步改动当前会话，保证保存后的类型一致。
   void _changeRecordType(String t) {
     if (_recordType != t) setState(() => _recordType = t);
@@ -114,16 +117,30 @@ class _MapPageState extends State<MapPage> {
     });
   }
 
+  /// 全览所有轨迹：显示历史轨迹线并缩放到能看全
   void _fitAll() {
     final sys = context.read<MapSettings>().coordSystem;
     final all = <LatLng>[];
     for (final s in _sessions) {
       all.addAll(toDisplay(_points[s.id!] ?? [], sys));
     }
-    if (all.isEmpty) return;
+    if (all.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('暂无历史轨迹可全览')));
+      }
+      return;
+    }
+    setState(() => _showTracks = true);
     final bounds = LatLngBounds.fromPoints(all);
     _mapController.fitCamera(
         CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(48)));
+  }
+
+  /// 刷新：重新加载数据并清除已显示的轨迹线
+  Future<void> _refresh() async {
+    if (_showTracks) setState(() => _showTracks = false);
+    await _load();
   }
 
   /// 定位到当前位置，并把比例尺缩放到 500 米
@@ -238,15 +255,18 @@ class _MapPageState extends State<MapPage> {
     final sys = settings.coordSystem;
     final recording = tracker.state == TrackState.recording;
 
+    // 历史轨迹默认不画；点「全览」后才显示
     final polylines = <Polyline>[];
-    for (final s in _sessions) {
-      final pts = toDisplay(_points[s.id!] ?? [], sys);
-      if (pts.length < 2) continue;
-      polylines.add(Polyline(
-        points: pts,
-        strokeWidth: 4,
-        color: Color(typeColorOf(s.type)),
-      ));
+    if (_showTracks) {
+      for (final s in _sessions) {
+        final pts = toDisplay(_points[s.id!] ?? [], sys);
+        if (pts.length < 2) continue;
+        polylines.add(Polyline(
+          points: pts,
+          strokeWidth: 4,
+          color: Color(typeColorOf(s.type)),
+        ));
+      }
     }
 
     // 当前位置（渲染层按底图坐标系换算）
@@ -347,7 +367,7 @@ class _MapPageState extends State<MapPage> {
             },
           ),
           IconButton(
-              icon: const Icon(Icons.refresh), tooltip: '刷新', onPressed: _load),
+              icon: const Icon(Icons.refresh), tooltip: '刷新', onPressed: _refresh),
         ],
       ),
       body: Stack(children: [

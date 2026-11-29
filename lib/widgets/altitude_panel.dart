@@ -43,9 +43,10 @@ class AltitudePanel extends StatelessWidget {
         ),
       ],
     );
+    // 数值用常规字重、小字号，避免比标签过粗过黑
     final valueStyle = TextStyle(
-      fontSize: 12,
-      fontWeight: FontWeight.w700,
+      fontSize: 11,
+      fontWeight: FontWeight.w500,
       color: color.onSurface,
     );
     final labelStyle = TextStyle(fontSize: 10, color: color.onSurfaceVariant);

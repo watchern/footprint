@@ -81,9 +81,10 @@ void main() {
     expect(toggled, isTrue);
   });
 
-  testWidgets('数值字号已收敛到 12', (tester) async {
+  testWidgets('数值字号为 11 且不加粗', (tester) async {
     await tester.pumpWidget(wrap(panel(expanded: true, type: 'walk')));
     final text = tester.widget<Text>(find.text('30m'));
-    expect(text.style?.fontSize, 12);
+    expect(text.style?.fontSize, 11);
+    expect(text.style?.fontWeight, FontWeight.w500);
   });
 }
