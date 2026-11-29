@@ -176,8 +176,9 @@ class _DataBackupPageState extends State<DataBackupPage> {
               Text('$_sessionCount 条轨迹 · $_pointCount 个定位点',
                   style: TextStyle(fontSize: 13, color: color.onSurfaceVariant)),
               const SizedBox(height: 8),
-              const Text('导出文件仅保存在你指定的位置，不经过任何服务器。',
-                  style: TextStyle(fontSize: 12, color: Colors.black54)),
+              Text('导出文件仅保存在你指定的位置，不经过任何服务器。',
+                  style: TextStyle(
+                      fontSize: 12, color: color.onSurfaceVariant)),
             ]),
           ),
         ),

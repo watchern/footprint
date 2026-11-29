@@ -49,15 +49,23 @@ class MapSettingsPage extends StatelessWidget {
                           style: const TextStyle(fontSize: 12)),
                       if (src.note != null)
                         Text(src.note!,
-                            style: const TextStyle(
-                                fontSize: 12, color: Colors.black54)),
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant)),
                       Text(src.urlTemplate,
-                          style: const TextStyle(
-                              fontSize: 10, color: Colors.black38)),
+                          style: TextStyle(
+                              fontSize: 10,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant
+                                  .withValues(alpha: 0.7))),
                     ],
                   ),
                   secondary: active
-                      ? const Icon(Icons.check_circle, color: Color(0xFF0F6E56))
+                      ? Icon(Icons.check_circle,
+                          color: Theme.of(context).colorScheme.primary)
                       : null,
                   dense: true,
                 );
@@ -98,10 +106,12 @@ class MapSettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           if (s.offlinePackages.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text('尚未导入任何离线包',
-                  style: TextStyle(fontSize: 13, color: Colors.black45)),
+                  style: TextStyle(
+                      fontSize: 13,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
             )
           else
             ...s.offlinePackages.map((p) => _OfflineTile(
@@ -305,5 +315,8 @@ class _Hint extends StatelessWidget {
   const _Hint(this.text);
   @override
   Widget build(BuildContext context) => Text(text,
-      style: const TextStyle(fontSize: 12, height: 1.5, color: Colors.black54));
+      style: TextStyle(
+          fontSize: 12,
+          height: 1.5,
+          color: Theme.of(context).colorScheme.onSurfaceVariant));
 }

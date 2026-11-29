@@ -161,7 +161,9 @@ class _SessionDetailState extends State<SessionDetail> {
                 ]),
                 const SizedBox(height: 12),
                 Text('${s.pointCount} 个轨迹点',
-                    style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
               ]),
             ),
           ),
@@ -180,7 +182,10 @@ class _SessionDetailState extends State<SessionDetail> {
                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
           ),
           const SizedBox(height: 3),
-          Text(label, style: const TextStyle(fontSize: 10, color: Colors.black54)),
+          Text(label,
+              style: TextStyle(
+                  fontSize: 10,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ],
       );
 }

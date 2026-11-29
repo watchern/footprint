@@ -3,6 +3,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
 
 import 'core/app_nav.dart';
+import 'core/app_theme.dart';
 import 'core/db.dart';
 import 'core/location_provider.dart';
 import 'core/map_settings.dart';
@@ -28,39 +29,22 @@ class LocalFootprintsApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = ColorScheme.fromSeed(seedColor: const Color(0xFF0F6E56));
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => Tracker()),
         ChangeNotifierProvider(create: (_) => LocationProvider()),
         ChangeNotifierProvider(create: (_) => MapSettings()..load()),
         ChangeNotifierProvider(create: (_) => AppNav()),
+        ChangeNotifierProvider(create: (_) => ThemeSettings()..load()),
       ],
-      child: MaterialApp(
-        title: '本地足迹',
-        debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          colorScheme: colorScheme,
-          useMaterial3: true,
-          // 紧凑标题栏：给地图留出更多垂直空间
-          appBarTheme: AppBarTheme(
-            toolbarHeight: 42,
-            titleTextStyle: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: colorScheme.onSurface,
-            ),
-            iconTheme: IconThemeData(size: 22, color: colorScheme.onSurface),
-          ),
-          // 紧凑底部导航：减小整体高度与标签字号
-          navigationBarTheme: NavigationBarThemeData(
-            height: 52,
-            labelTextStyle: WidgetStateProperty.all(
-              const TextStyle(fontSize: 10, height: 1.1),
-            ),
-          ),
+      // 外观切换后重建 MaterialApp，使整个页面树统一换肤
+      child: Consumer<ThemeSettings>(
+        builder: (context, themeSettings, _) => MaterialApp(
+          title: '本地足迹',
+          debugShowCheckedModeBanner: false,
+          theme: themeSettings.themeData,
+          home: const HomeShell(),
         ),
-        home: const HomeShell(),
       ),
     );
   }

@@ -50,8 +50,9 @@ class _AboutPageState extends State<AboutPage> {
               Text('当前版本 $_version',
                   style: TextStyle(fontSize: 13, color: color.onSurfaceVariant)),
               const SizedBox(height: 4),
-              const Text('完全本地化的足迹记录应用',
-                  style: TextStyle(fontSize: 12, color: Colors.black54)),
+              Text('完全本地化的足迹记录应用',
+                  style: TextStyle(
+                      fontSize: 12, color: color.onSurfaceVariant)),
             ]),
           ),
         ),

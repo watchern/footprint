@@ -3,9 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/app_nav.dart';
+import '../core/app_theme.dart';
 import '../core/db.dart';
 import '../core/map_settings.dart';
 import '../core/tracker.dart';
+import '../widgets/style_selector.dart';
 import 'about_page.dart';
 import 'data_backup_page.dart';
 import 'map_settings_page.dart';
@@ -67,6 +69,7 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   Widget build(BuildContext context) {
     _maybeReload();
+    final themeSettings = context.watch<ThemeSettings>();
     final t = _totals;
     final totalKm = t != null ? (t['distance']! / 1000).toStringAsFixed(2) : '-';
     final totalH = t != null ? (t['duration']! / 3600).toStringAsFixed(1) : '-';
@@ -77,10 +80,6 @@ class _ProfilePageState extends State<ProfilePage> {
       appBar: AppBar(title: const Text('我的')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.3))),
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
             onTap: () => context.read<AppNav>().goTo(AppNav.tabHistory),
@@ -109,10 +108,16 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
         const SizedBox(height: 16),
         Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.3))),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: StyleSelector(
+              current: themeSettings.style,
+              onChanged: themeSettings.setStyle,
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
           child: ListTile(
             title: const Text('本地账号 ID', style: TextStyle(fontWeight: FontWeight.w500)),
             subtitle: Text(_localId == null ? '生成中…' : _mask(_localId!)),
@@ -130,10 +135,6 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
         const SizedBox(height: 16),
         Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.3))),
           child: ListTile(
             leading: const Icon(Icons.layers_outlined),
             title: const Text('底图与离线地图', style: TextStyle(fontWeight: FontWeight.w500)),
@@ -146,10 +147,6 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
         const SizedBox(height: 16),
         Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.3))),
           child: ListTile(
             leading: const Icon(Icons.backup_outlined),
             title: const Text('数据备份与恢复', style: TextStyle(fontWeight: FontWeight.w500)),
@@ -161,10 +158,6 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
         const SizedBox(height: 16),
         Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.3))),
           child: ListTile(
             leading: const Icon(Icons.info_outline),
             title: const Text('关于我们', style: TextStyle(fontWeight: FontWeight.w500)),
@@ -179,8 +172,15 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget _stat(String value, String label) => Column(children: [
-        Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w500)),
+        Text(value,
+            style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w500,
+                color: Theme.of(context).colorScheme.onSurface)),
         const SizedBox(height: 4),
-        Text(label, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+        Text(label,
+            style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.onSurfaceVariant)),
       ]);
 }

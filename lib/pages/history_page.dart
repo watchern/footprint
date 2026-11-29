@@ -62,7 +62,7 @@ class _HistoryPageState extends State<HistoryPage> {
       body: sessions == null
           ? const Center(child: CircularProgressIndicator())
           : sessions.isEmpty
-              ? const Center(child: Text('还没有记录，去「记录」页开始第一次出行吧'))
+              ? const Center(child: Text('还没有记录，去「轨迹」页开始第一次出行吧'))
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView.builder(
@@ -90,13 +90,6 @@ class _HistoryPageState extends State<HistoryPage> {
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                             child: Card(
                               margin: EdgeInsets.zero,
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  side: BorderSide(
-                                      color: Theme.of(context)
-                                          .dividerColor
-                                          .withValues(alpha: 0.3))),
                               child: ListTile(
                                 leading: Container(
                                   width: 10,
