@@ -152,7 +152,8 @@ class _MapPageState extends State<MapPage> {
         CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(48)));
   }
 
-  /// 刷新：重新加载数据，并清除已显示的轨迹线与时间筛选
+  /// 刷新：重新加载数据，清除已显示的轨迹线与时间筛选，
+  /// 并以当前比例尺（不改变缩放级别）重新定位到当前位置。
   Future<void> _refresh() async {
     if (_showTracks || _trackRange != null) {
       setState(() {
@@ -161,6 +162,11 @@ class _MapPageState extends State<MapPage> {
       });
     }
     await _load();
+    await _moveToCurrent(
+      targetScaleMeters: null, // 保留当前比例尺
+      requestPermission: true,
+      silent: false,
+    );
   }
 
   /// 从底部抽屉选择时间周期：快捷预设 + 自定义起止时间。
@@ -312,12 +318,14 @@ class _MapPageState extends State<MapPage> {
     );
   }
 
-  /// 把地图移到当前位置，比例尺缩放到 [targetScaleMeters] 对应的读数。
+  /// 把地图移到当前位置。
   ///
+  /// [targetScaleMeters] 非空时按该比例尺反解缩放级别（定位按钮用）；
+  /// 为 null 时保留当前缩放级别不变（刷新按钮用）。
   /// [requestPermission] 为 true 时会按需申请权限（用户主动点击定位）；
   /// [silent] 为 true 时不显示 loading 与失败提示（启动自动定位用）。
   Future<void> _moveToCurrent({
-    required double targetScaleMeters,
+    required double? targetScaleMeters,
     required bool requestPermission,
     required bool silent,
   }) async {
@@ -347,8 +355,11 @@ class _MapPageState extends State<MapPage> {
       settings.activeOffline?.maxZoom,
       settings.effectiveSource.maxZoom,
     );
-    final zoom = zoomForScaleMetric(targetScaleMeters, disp[0], kScaleBarMaxWidth)
-        .clamp(0.0, maxZoom);
+    final double zoom = targetScaleMeters == null
+        ? _mapController.camera.zoom
+        : zoomForScaleMetric(targetScaleMeters, disp[0], kScaleBarMaxWidth)
+            .clamp(0.0, maxZoom)
+            .toDouble();
     _mapController.move(target, zoom);
 
     // 精度过差时给出可操作的提示（Android 12+ 可能是「大致位置」授权）
