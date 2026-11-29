@@ -21,10 +21,15 @@ String formatClockTime(DateTime d) {
   return '$h:$m';
 }
 
-/// 格式化为「2026-11-28 14:30」
-String formatDateTime(DateTime d) {
+/// 格式化为「2026-11-28」
+String formatDateOnly(DateTime d) {
   final y = d.year.toString().padLeft(4, '0');
   final mo = d.month.toString().padLeft(2, '0');
   final da = d.day.toString().padLeft(2, '0');
-  return '$y-$mo-$da ${formatClockTime(d)}';
+  return '$y-$mo-$da';
+}
+
+/// 格式化为「2026-11-28 14:30」
+String formatDateTime(DateTime d) {
+  return '${formatDateOnly(d)} ${formatClockTime(d)}';
 }

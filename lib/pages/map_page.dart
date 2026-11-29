@@ -6,6 +6,8 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../core/app_nav.dart';
+import '../core/date_range.dart';
+import '../core/date_text.dart';
 import '../core/db.dart';
 import '../core/location_provider.dart';
 import '../core/map_settings.dart';
@@ -48,6 +50,9 @@ class _MapPageState extends State<MapPage> {
 
   /// 是否显示历史轨迹线：默认不显示，点「全览所有轨迹」才显示，刷新清除。
   bool _showTracks = false;
+
+  /// 全览时的时间筛选范围；首次加载数据后默认为最早一条记录到最后一条记录。
+  DateTimeRange? _trackRange;
 
   /// 统一切换运动类型：记录中同步改动当前会话，保证保存后的类型一致。
   void _changeRecordType(String t) {
@@ -114,33 +119,187 @@ class _MapPageState extends State<MapPage> {
     setState(() {
       _sessions = sessions;
       _points = map;
+      // 默认范围：全部记录中最早一条到最后一条（与数据库排序无关）
+      _trackRange ??= defaultRangeFor(sessions.map((s) => s.startedAt));
     });
   }
 
-  /// 全览所有轨迹：显示历史轨迹线并缩放到能看全
+  /// 当前筛选范围内的会话（含起止边界）；未设置范围时返回全部。
+  Iterable<Session> _sessionsInRange() {
+    final r = _trackRange;
+    if (r == null) return _sessions;
+    return _sessions.where((s) => sessionInRange(s.startedAt, r));
+  }
+
+  /// 全览所有轨迹：显示筛选范围内的历史轨迹线并缩放到能看全
   void _fitAll() {
     final sys = context.read<MapSettings>().coordSystem;
     final all = <LatLng>[];
-    for (final s in _sessions) {
+    for (final s in _sessionsInRange()) {
       all.addAll(toDisplay(_points[s.id!] ?? [], sys));
     }
+    setState(() => _showTracks = true);
     if (all.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('暂无历史轨迹可全览')));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('所选时间段内暂无轨迹，可点击顶部时间段调整')));
       }
       return;
     }
-    setState(() => _showTracks = true);
     final bounds = LatLngBounds.fromPoints(all);
     _mapController.fitCamera(
         CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(48)));
   }
 
-  /// 刷新：重新加载数据并清除已显示的轨迹线
+  /// 刷新：重新加载数据，并清除已显示的轨迹线与时间筛选
   Future<void> _refresh() async {
-    if (_showTracks) setState(() => _showTracks = false);
+    if (_showTracks || _trackRange != null) {
+      setState(() {
+        _showTracks = false;
+        _trackRange = null;
+      });
+    }
     await _load();
+  }
+
+  /// 从底部抽屉选择时间周期：快捷预设 + 自定义起止时间。
+  Future<void> _openRangeSheet() async {
+    final current = _trackRange;
+    if (current == null) return;
+    DateTime start = current.start;
+    DateTime end = current.end;
+
+    Future<void> pickDateTime(
+        BuildContext ctx, bool isStart, StateSetter setSheetState) async {
+      final initial = isStart ? start : end;
+      final date = await showDatePicker(
+        context: ctx,
+        initialDate: initial,
+        firstDate: DateTime(2000),
+        lastDate: DateTime.now().add(const Duration(days: 366)),
+        helpText: isStart ? '选择开始日期' : '选择结束日期',
+      );
+      if (date == null || !ctx.mounted) return;
+      final time = await showTimePicker(
+        context: ctx,
+        initialTime: TimeOfDay.fromDateTime(initial),
+        helpText: isStart ? '选择开始时间' : '选择结束时间',
+      );
+      if (!ctx.mounted) return;
+      final picked = time == null
+          ? (isStart ? startOfDay(date) : endOfDay(date))
+          : DateTime(date.year, date.month, date.day, time.hour, time.minute,
+              isStart ? 0 : 59, isStart ? 0 : 999);
+      setSheetState(() {
+        if (isStart) {
+          start = picked;
+        } else {
+          end = picked;
+        }
+      });
+    }
+
+    final picked = await showModalBottomSheet<DateTimeRange>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) {
+        final color = Theme.of(sheetContext).colorScheme;
+        return StatefulBuilder(builder: (sheetContext, setSheetState) {
+          void applyPreset(DateTimeRange r) =>
+              setSheetState(() {
+                start = r.start;
+                end = r.end;
+              });
+
+          Widget preset(String label, DateTimeRange Function() build) => Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ActionChip(
+                  label: Text(label),
+                  onPressed: () => applyPreset(build()),
+                ),
+              );
+
+          Widget timeTile({required bool isStart}) => ListTile(
+                leading: Icon(isStart ? Icons.play_arrow : Icons.stop,
+                    size: 18, color: color.primary),
+                title: Text(isStart ? '开始时间' : '结束时间'),
+                trailing: Text(formatDateTime(isStart ? start : end),
+                    style: TextStyle(fontSize: 13, color: color.primary)),
+                onTap: () => pickDateTime(sheetContext, isStart, setSheetState),
+              );
+
+          return Padding(
+            padding: EdgeInsets.only(
+                left: 16,
+                right: 16,
+                bottom: 16 + MediaQuery.of(sheetContext).viewPadding.bottom),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                        color: color.outlineVariant,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  Text('选择轨迹时间范围',
+                      style: Theme.of(sheetContext).textTheme.titleMedium),
+                  const SizedBox(height: 12),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(children: [
+                      preset('本年', () => rangeThisYear(DateTime.now())),
+                      preset('本月', () => rangeThisMonth(DateTime.now())),
+                      preset('本周', () => rangeThisWeek(DateTime.now())),
+                      preset('去年', () => rangeLastYear(DateTime.now())),
+                    ]),
+                  ),
+                  const SizedBox(height: 4),
+                  timeTile(isStart: true),
+                  timeTile(isStart: false),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(sheetContext),
+                        child: const Text('取消'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () {
+                          if (start.isAfter(end)) {
+                            ScaffoldMessenger.of(sheetContext).showSnackBar(
+                                const SnackBar(content: Text('开始时间不能晚于结束时间')));
+                            return;
+                          }
+                          Navigator.pop(
+                              sheetContext,
+                              DateTimeRange(start: start, end: end));
+                        },
+                        child: const Text('确定'),
+                      ),
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+          );
+        });
+      },
+    );
+    if (!mounted || picked == null) return;
+    setState(() => _trackRange = picked);
+    _fitAll();
   }
 
   /// 定位到当前位置，并把比例尺缩放到 500 米
@@ -258,7 +417,7 @@ class _MapPageState extends State<MapPage> {
     // 历史轨迹默认不画；点「全览」后才显示
     final polylines = <Polyline>[];
     if (_showTracks) {
-      for (final s in _sessions) {
+      for (final s in _sessionsInRange()) {
         final pts = toDisplay(_points[s.id!] ?? [], sys);
         if (pts.length < 2) continue;
         polylines.add(Polyline(
@@ -369,6 +528,55 @@ class _MapPageState extends State<MapPage> {
           IconButton(
               icon: const Icon(Icons.refresh), tooltip: '刷新', onPressed: _refresh),
         ],
+        // 仅在全览状态下显示时间周期选择
+        bottom: (_showTracks && _trackRange != null)
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(46),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: InkWell(
+                      onTap: _openRangeSheet,
+                      borderRadius: BorderRadius.circular(18),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.date_range,
+                                size: 16,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSecondaryContainer),
+                            const SizedBox(width: 6),
+                            Text(
+                              formatRangeLabel(_trackRange!),
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSecondaryContainer),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(Icons.expand_more,
+                                size: 16,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSecondaryContainer),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : null,
       ),
       body: Stack(children: [
         FlutterMap(
