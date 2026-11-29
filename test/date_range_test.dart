@@ -74,6 +74,22 @@ void main() {
           '2026-11-28 08:05 ~ 18:30');
     });
 
+    test('底部紧凑标签：同年省略年份、跨年带两位年份', () {
+      expect(
+          formatRangeLabelCompact(DateTimeRange(
+              start: DateTime(2026, 11, 1, 8), end: DateTime(2026, 11, 30, 18))),
+          '11/01-11/30');
+      expect(
+          formatRangeLabelCompact(DateTimeRange(
+              start: DateTime(2026, 11, 28, 8, 5),
+              end: DateTime(2026, 11, 28, 18, 30))),
+          '11/28 08:05-18:30');
+      expect(
+          formatRangeLabelCompact(DateTimeRange(
+              start: DateTime(2025, 12, 1), end: DateTime(2026, 1, 31))),
+          '25/12/01-26/01/31');
+    });
+
     test('endOfDay 保留毫秒便于包含当天最后一刻', () {
       expect(endOfDay(DateTime(2026, 1, 2, 6)),
           DateTime(2026, 1, 2, 23, 59, 59, 999));

@@ -415,6 +415,13 @@ class _MapPageState extends State<MapPage> {
       }
     });
     setState(() {});
+    // 开始记录后自动以当前比例尺定位到当前位置（不阻塞记录启动）。
+    // requestPermission 已在上面确认，这里只复用定位与相机移动逻辑。
+    unawaited(_moveToCurrent(
+      targetScaleMeters: null,
+      requestPermission: false,
+      silent: false,
+    ));
   }
 
   @override
@@ -584,20 +591,6 @@ class _MapPageState extends State<MapPage> {
           ),
         ),
 
-        // 顶部中央：全览状态下的时间范围悬浮条（海拔展开时下移避让）
-        if (_showTracks && _trackRange != null)
-          Positioned(
-            top: _altitudeExpanded ? 92 : 12,
-            left: 0,
-            right: 0,
-            child: Center(
-              child: TrackRangeChip(
-                label: formatRangeLabel(_trackRange!),
-                onTap: _openRangeSheet,
-              ),
-            ),
-          ),
-
         // 右下角：定位到当前位置
         Positioned(
           right: 12,
@@ -616,6 +609,21 @@ class _MapPageState extends State<MapPage> {
                 : const Icon(Icons.my_location),
           ),
         ),
+
+        // 底部正中央：全览状态下的时间范围悬浮条
+        // 与左下角比例尺、右下角定位按钮处于同一水平视觉中线
+        if (_showTracks && _trackRange != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 16,
+            child: Center(
+              child: TrackRangeChip(
+                label: formatRangeLabelCompact(_trackRange!),
+                onTap: _openRangeSheet,
+              ),
+            ),
+          ),
 
         // 底部中间：开始 / 停止记录
         Positioned(

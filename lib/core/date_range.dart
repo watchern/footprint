@@ -71,3 +71,17 @@ String formatRangeLabel(DateTimeRange range) {
   }
   return '${formatDateOnly(a)} 至 ${formatDateOnly(b)}';
 }
+
+/// 底部悬浮条用的紧凑标签：同一年只显示月日，跨年带两位年份。
+String formatRangeLabelCompact(DateTimeRange range) {
+  final a = range.start, b = range.end;
+  String md(DateTime d) =>
+      '${d.month.toString().padLeft(2, '0')}/${d.day.toString().padLeft(2, '0')}';
+  if (a.year == b.year && a.month == b.month && a.day == b.day) {
+    return '${md(a)} ${formatClockTime(a)}-${formatClockTime(b)}';
+  }
+  if (a.year == b.year) return '${md(a)}-${md(b)}';
+  final ya = (a.year % 100).toString().padLeft(2, '0');
+  final yb = (b.year % 100).toString().padLeft(2, '0');
+  return '$ya/${md(a)}-$yb/${md(b)}';
+}
