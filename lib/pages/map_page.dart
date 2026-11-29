@@ -14,6 +14,7 @@ import '../core/models.dart';
 import '../core/scale.dart';
 import '../core/tile_source.dart';
 import '../core/tracker.dart';
+import '../widgets/altitude_panel.dart';
 import '../widgets/map_overlays.dart';
 import 'map_settings_page.dart';
 
@@ -39,8 +40,17 @@ class _MapPageState extends State<MapPage> {
   /// 定位按钮是否正在获取位置
   bool _locating = false;
 
-  /// 记录类型（开始按钮直接使用）
+  /// 记录类型（开始按钮与左上角面板共用同一份选择）
   String _recordType = 'walk';
+
+  /// 左上角海拔面板是否展开运动模式切换
+  bool _altitudeExpanded = false;
+
+  /// 统一切换运动类型：记录中同步改动当前会话，保证保存后的类型一致。
+  void _changeRecordType(String t) {
+    if (_recordType != t) setState(() => _recordType = t);
+    context.read<Tracker>().changeType(t);
+  }
 
   /// 计时器：刷新记录中的时长
   Timer? _timer;
@@ -367,11 +377,20 @@ class _MapPageState extends State<MapPage> {
           ],
         ),
 
-        // 左上角：当前海拔
+        // 左上角：海拔（点击展开切换运动模式）
         Positioned(
           top: 12,
           left: 12,
-          child: _AltitudeBadge(altitude: location.position?.altitude),
+          child: AltitudePanel(
+            altitude: location.position?.altitude,
+            expanded: _altitudeExpanded,
+            type: _recordType,
+            speed: tracker.currentSpeed ?? location.speed,
+            distance: tracker.distance,
+            onToggleExpanded: () =>
+                setState(() => _altitudeExpanded = !_altitudeExpanded),
+            onTypeChanged: _changeRecordType,
+          ),
         ),
 
         // 右下角：定位到当前位置
@@ -404,7 +423,7 @@ class _MapPageState extends State<MapPage> {
               type: _recordType,
               elapsed: tracker.elapsedSeconds,
               distance: tracker.distance,
-              onTypeChanged: (t) => setState(() => _recordType = t),
+              onTypeChanged: _changeRecordType,
               onToggle: _toggleRecord,
             ),
           ),
@@ -511,40 +530,3 @@ class _RecordBar extends StatelessWidget {
   }
 }
 
-/// 左上角海拔指示：半透明卡片，避免遮挡地图但保持可读。
-class _AltitudeBadge extends StatelessWidget {
-  final double? altitude;
-
-  const _AltitudeBadge({this.altitude});
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.surface.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.12),
-            blurRadius: 6,
-            offset: const Offset(0, 1),
-          ),
-        ],
-      ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.terrain_outlined, size: 15, color: color.primary),
-        const SizedBox(width: 5),
-        Text(
-          formatAltitude(altitude),
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-            color: color.onSurface,
-          ),
-        ),
-      ]),
-    );
-  }
-}

@@ -35,6 +35,27 @@ void main() {
       expect(formatAltitude(null), '当前海拔 -- 米');
       expect(formatAltitude(double.nan), '当前海拔 -- 米');
     });
+
+    test('左上角面板使用紧凑数值格式', () {
+      expect(formatAltitudeValue(30.4), '30m');
+      expect(formatAltitudeValue(-3.4), '-3m');
+      expect(formatAltitudeValue(null), '--m');
+      expect(formatAltitudeValue(double.nan), '--m');
+    });
+  });
+
+  group('速度文本', () {
+    test('m/s 转换为 km/h 并保留一位小数', () {
+      expect(formatSpeedKmh(1), '3.6 km/h');
+      expect(formatSpeedKmh(2.5), '9.0 km/h');
+      expect(formatSpeedKmh(0), '0.0 km/h');
+    });
+
+    test('无效速度显示占位', () {
+      expect(formatSpeedKmh(null), '-- km/h');
+      expect(formatSpeedKmh(double.nan), '-- km/h');
+      expect(formatSpeedKmh(-1), '-- km/h');
+    });
   });
 
   group('米/像素换算', () {

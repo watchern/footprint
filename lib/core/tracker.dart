@@ -37,6 +37,13 @@ class Tracker extends ChangeNotifier {
   /// 每次成功保存一条记录后 +1，供时间轴页等监听数据变化
   int _revision = 0;
 
+  /// 记录中切换运动方式：同步更新本次会话的类型（未记录时由页面持有选择）。
+  void changeType(String t) {
+    if (state != TrackState.recording || type == t) return;
+    type = t;
+    notifyListeners();
+  }
+
   /// 数据版本号（保存新记录后递增）
   int get revision => _revision;
 

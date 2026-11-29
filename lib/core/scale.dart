@@ -30,6 +30,22 @@ String formatAltitude(double? meters) {
   return '当前海拔 ${meters.round()} 米';
 }
 
+/// 紧凑海拔数值（左上角面板第一行），例如 `30m` / `--m`。
+String formatAltitudeValue(double? meters) {
+  if (meters == null || !meters.isFinite) return '--m';
+  return '${meters.round()}m';
+}
+
+/// 速度文本：内部统一用 m/s 存储，展示成更直观的 km/h。
+String formatSpeedKmh(double? metersPerSecond) {
+  if (metersPerSecond == null ||
+      !metersPerSecond.isFinite ||
+      metersPerSecond < 0) {
+    return '-- km/h';
+  }
+  return '${(metersPerSecond * 3.6).toStringAsFixed(1)} km/h';
+}
+
 /// 指定缩放级别与纬度下，每像素代表的米数。
 double metersPerPixel(double zoom, double latitude) {
   final latRad = latitude * math.pi / 180.0;
