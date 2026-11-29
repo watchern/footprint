@@ -202,8 +202,15 @@ class _MapPageState extends State<MapPage> {
           content: Text('无法开始记录：请检查定位权限是否授予、系统定位服务是否开启')));
       return;
     }
-    await tracker.start(_recordType);
-    tracker.attachLocationStream(loc.positionStream);
+    // 先绑定采样源再置为记录中：start() 内部的 await 期间也不会漏掉定位更新。
+    // 第二个参数是每秒兜底采样用的最新定位读取器。
+    tracker.attachLocationStream(
+      loc.positionStream,
+      currentPosition: () => loc.position,
+    );
+    // 用当前已获取的新鲜定位作为轨迹起点（过旧的缓存点不作为起点）。
+    final firstFix = loc.isFresh() ? loc.position : null;
+    await tracker.start(_recordType, firstFix: firstFix);
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && tracker.state == TrackState.recording) {
         setState(() {});

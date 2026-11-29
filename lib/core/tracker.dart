@@ -7,6 +7,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'db.dart';
 import 'geo.dart';
 import 'models.dart';
+import 'track_sampling.dart';
 
 enum TrackState { idle, recording }
 
@@ -28,6 +29,11 @@ class Tracker extends ChangeNotifier {
 
   StreamSubscription<Position>? _sub;
 
+  /// 每秒主动读取最新定位的兜底定时器：
+  /// 即使系统因省电策略未按 1Hz 下发流事件，也能按秒采样一次。
+  Timer? _sampleTimer;
+  Position? Function()? _currentPosition;
+
   /// 每次成功保存一条记录后 +1，供时间轴页等监听数据变化
   int _revision = 0;
 
@@ -46,27 +52,46 @@ class Tracker extends ChangeNotifier {
   double get avgSpeed => elapsedSeconds > 0 ? distance / elapsedSeconds : 0;
 
   /// 开始记录。位置由 [LocationProvider] 的全局流提供。
-  Future<bool> start(String t) async {
+  ///
+  /// [firstFix] 为开始时已有的定位，立即作为轨迹起点写入，避免短记录没有起点。
+  Future<bool> start(String t, {Position? firstFix}) async {
     type = t;
     startTime = DateTime.now();
     points.clear();
     distance = 0;
     maxSpeed = 0;
     state = TrackState.recording;
+    if (firstFix != null) _onPosition(firstFix);
     await WakelockPlus.enable();
     notifyListeners();
     return true;
   }
 
-  /// 绑定位置流
-  void attachLocationStream(Stream<Position> stream) {
+  /// 绑定位置流，并启动每秒采样兜底。
+  ///
+  /// [currentPosition] 返回全局定位服务当前持有的最新定位；
+  /// 定时器重复读到同一份定位时会被去重，不会写入重复点。
+  void attachLocationStream(
+    Stream<Position> stream, {
+    Position? Function()? currentPosition,
+  }) {
     _sub?.cancel();
     _sub = stream.listen(_onPosition, onError: (_) {});
+    _currentPosition = currentPosition;
+    _sampleTimer?.cancel();
+    _sampleTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (state != TrackState.recording) return;
+      final p = _currentPosition?.call();
+      if (p != null) _onPosition(p);
+    });
   }
 
   void detachLocationStream() {
     _sub?.cancel();
     _sub = null;
+    _sampleTimer?.cancel();
+    _sampleTimer = null;
+    _currentPosition = null;
   }
 
   void _onPosition(Position p) {
@@ -81,11 +106,10 @@ class Tracker extends ChangeNotifier {
       speed: speed,
       altitude: p.altitude.isNaN ? 0 : p.altitude,
     );
-    if (points.isNotEmpty) {
-      final last = points.last;
-      final d = haversine(last.lat, last.lng, pt.lat, pt.lng);
-      if (d < 1.0 && speed < 0.5) return; // 过滤原地抖动
-      distance += d;
+    final last = points.isEmpty ? null : points.last;
+    if (!shouldRecordPoint(last, pt)) return;
+    if (last != null) {
+      distance += haversine(last.lat, last.lng, pt.lat, pt.lng);
     }
     points.add(pt);
     if (speed > maxSpeed) maxSpeed = speed;
@@ -96,6 +120,9 @@ class Tracker extends ChangeNotifier {
 
   /// 停止并落库。返回保存后的 Session；点数不足时返回 null。
   Future<Session?> stop() async {
+    // 停止前再采一次最新定位，避免轨迹终点漏在最后一个采样周期之外。
+    final lastKnown = _currentPosition?.call();
+    if (lastKnown != null) _onPosition(lastKnown);
     detachLocationStream();
     await WakelockPlus.disable();
     state = TrackState.idle;
@@ -150,7 +177,7 @@ class Tracker extends ChangeNotifier {
 
   @override
   void dispose() {
-    _sub?.cancel();
+    detachLocationStream();
     WakelockPlus.disable();
     super.dispose();
   }

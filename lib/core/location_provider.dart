@@ -103,7 +103,9 @@ class LocationProvider extends ChangeNotifier {
     _posSub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.bestForNavigation,
-        distanceFilter: 3,
+        // 不再按移动距离抑制：轨迹记录需要每一次定位更新（通常约 1Hz）。
+        // 去重交给 Tracker.shouldRecordPoint，按时间戳判定，静止时的新 fix 也会保留。
+        distanceFilter: 0,
       ),
     ).listen((p) {
       position = p;
