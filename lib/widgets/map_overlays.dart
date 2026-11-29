@@ -25,53 +25,64 @@ class ScaleBar extends StatelessWidget {
     final metric = pickScaleMetric(mpp, maxWidth);
     final barWidth = (metric / mpp).clamp(20.0, maxWidth);
 
-    return Align(
-      alignment: Alignment.bottomLeft,
-      child: Padding(
-        padding: const EdgeInsets.only(left: 10, bottom: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(3),
-              ),
+    // 标尺本体与底图署名分层放置：署名不再把标尺往上顶，
+    // 使标尺视觉中心与底部中央的时间范围条、右下角定位按钮保持同一水平中线。
+    return Stack(
+      children: [
+        Align(
+          alignment: Alignment.bottomLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 10, bottom: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: Text(
+                    formatScaleMetric(metric),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Colors.white,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                // 标尺横线：两端带竖线刻度
+                SizedBox(
+                  width: barWidth,
+                  height: 8,
+                  child: CustomPaint(
+                    painter: _ScaleLinePainter(
+                      color: Colors.white.withValues(alpha: 0.85),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (attribution != null)
+          Align(
+            alignment: Alignment.bottomLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 10, bottom: 4),
               child: Text(
-                formatScaleMetric(metric),
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: Colors.white,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-            const SizedBox(height: 2),
-            // 标尺横线：两端带竖线刻度
-            SizedBox(
-              width: barWidth,
-              height: 8,
-              child: CustomPaint(
-                painter: _ScaleLinePainter(
-                  color: Colors.white.withValues(alpha: 0.85),
-                ),
-              ),
-            ),
-            if (attribution != null) ...[
-              const SizedBox(height: 2),
-              Text(
                 attribution!,
                 style: TextStyle(
                   fontSize: 9,
                   color: Colors.white.withValues(alpha: 0.7),
                 ),
               ),
-            ],
-          ],
-        ),
-      ),
+            ),
+          ),
+      ],
     );
   }
 }

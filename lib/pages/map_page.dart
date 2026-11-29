@@ -594,7 +594,7 @@ class _MapPageState extends State<MapPage> {
         // 右下角：定位到当前位置
         Positioned(
           right: 12,
-          bottom: 12,
+          bottom: 10,
           child: FloatingActionButton.small(
             heroTag: 'locate',
             onPressed: _locating ? null : _locateMe,
