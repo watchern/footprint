@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
@@ -10,6 +11,7 @@ import '../core/date_range.dart';
 import '../core/date_text.dart';
 import '../core/db.dart';
 import '../core/location_provider.dart';
+import '../core/map_follow.dart';
 import '../core/map_settings.dart';
 import '../core/mbtiles.dart';
 import '../core/models.dart';
@@ -64,6 +66,9 @@ class _MapPageState extends State<MapPage> {
   /// 计时器：刷新记录中的时长
   Timer? _timer;
 
+  /// 记录期间跟随定位流，持续把当前位置固定在屏幕中下方
+  StreamSubscription<Position>? _followSub;
+
   /// 上次触发刷新的数据标记（标签页 + 记录版本号）
   String? _stamp;
 
@@ -71,6 +76,9 @@ class _MapPageState extends State<MapPage> {
   void initState() {
     super.initState();
     _load();
+    // 记录中的导航式跟随：与轨迹采样共用同一条定位流，不额外唤醒 GPS。
+    _followSub =
+        context.read<LocationProvider>().positionStream.listen(_followWhileRecording);
     // 启动后自动定位到当前位置：仅当权限已授予时静默执行（不主动弹窗）。
     // 首次安装未授权时不强弹，待用户点「定位」/「开始记录」授权后，后续启动即可自动定位。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -106,6 +114,7 @@ class _MapPageState extends State<MapPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _followSub?.cancel();
     _offlineReader?.close();
     super.dispose();
   }
@@ -318,6 +327,27 @@ class _MapPageState extends State<MapPage> {
     );
   }
 
+  /// 记录中每次定位更新都把当前位置固定在屏幕中下方，避免定位标走出画面。
+  /// 只改变地图中心，不改用户当前的缩放级别。
+  void _followWhileRecording(Position p) {
+    if (!mounted || context.read<Tracker>().state != TrackState.recording) {
+      return;
+    }
+    final camera = _mapController.camera;
+    final viewport = camera.size;
+    if (viewport == Size.zero) return;
+
+    final sys = context.read<MapSettings>().coordSystem;
+    final disp = sys.fromWgs84(p.latitude, p.longitude);
+    final target = LatLng(disp[0], disp[1]);
+    final zoom = camera.zoom;
+    final targetPixel = camera.projectAtZoom(target, zoom);
+    final centerPixel =
+        followCenterOffset(targetPixel: targetPixel, viewport: viewport);
+    final center = camera.unprojectAtZoom(centerPixel, zoom);
+    _mapController.move(center, zoom);
+  }
+
   /// 把地图移到当前位置。
   ///
   /// [targetScaleMeters] 非空时按该比例尺反解缩放级别（定位按钮用）；
@@ -360,7 +390,19 @@ class _MapPageState extends State<MapPage> {
         : zoomForScaleMetric(targetScaleMeters, disp[0], kScaleBarMaxWidth)
             .clamp(0.0, maxZoom)
             .toDouble();
-    _mapController.move(target, zoom);
+    // 记录中统一采用「中下方跟随」视角，避免定位后被拉回屏幕正中
+    final camera = _mapController.camera;
+    final center = (context.read<Tracker>().state == TrackState.recording &&
+            camera.size != Size.zero)
+        ? camera.unprojectAtZoom(
+            followCenterOffset(
+              targetPixel: camera.projectAtZoom(target, zoom),
+              viewport: camera.size,
+            ),
+            zoom,
+          )
+        : target;
+    _mapController.move(center, zoom);
 
     // 精度过差时给出可操作的提示（Android 12+ 可能是「大致位置」授权）
     final acc = p.accuracy;
@@ -447,6 +489,17 @@ class _MapPageState extends State<MapPage> {
       }
     }
 
+    // 记录中的实时轨迹：采样点边走边留，点与点之间连线
+    final livePoints = recording ? toDisplay(tracker.points, sys) : <LatLng>[];
+    final liveColor = Color(typeColorOf(_recordType));
+    if (livePoints.length >= 2) {
+      polylines.add(Polyline(
+        points: livePoints,
+        strokeWidth: 5,
+        color: liveColor,
+      ));
+    }
+
     // 当前位置（渲染层按底图坐标系换算）
     final curRaw = location.position != null
         ? [location.position!.latitude, location.position!.longitude]
@@ -475,6 +528,22 @@ class _MapPageState extends State<MapPage> {
 
     final markers = <Marker>[];
     final circles = <CircleMarker>[];
+
+    // 实时轨迹点：只画最近一段，避免长时间记录时叠加过多圆造成卡顿
+    if (livePoints.isNotEmpty) {
+      final from = livePoints.length > 160 ? livePoints.length - 160 : 0;
+      for (final p in livePoints.skip(from)) {
+        circles.add(CircleMarker(
+          point: p,
+          radius: 3,
+          color: liveColor.withValues(alpha: 0.85),
+          borderColor: Colors.white.withValues(alpha: 0.75),
+          borderStrokeWidth: 1,
+          useRadiusInMeter: false,
+        ));
+      }
+    }
+
     if (curPoint != null) {
       // 精度圈
       final acc = location.accuracy;
