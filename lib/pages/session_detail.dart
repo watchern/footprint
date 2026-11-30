@@ -8,6 +8,7 @@ import '../core/map_settings.dart';
 import '../core/models.dart';
 import '../core/mbtiles.dart';
 import '../core/scale.dart';
+import '../widgets/detail_mode_button.dart';
 import 'map_page.dart';
 
 class SessionDetail extends StatefulWidget {
@@ -22,6 +23,9 @@ class _SessionDetailState extends State<SessionDetail> {
   List<TrackPoint> _points = [];
   bool _loaded = false;
   MbTilesReader? _offlineReader;
+
+  /// 详情地图视图：默认连线看轨迹，也可切换为逐个查看足迹点。
+  DetailViewMode _viewMode = DetailViewMode.track;
 
   @override
   void initState() {
@@ -109,7 +113,15 @@ class _SessionDetailState extends State<SessionDetail> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text('${typeNameOf(s.type)}详情')),
+      appBar: AppBar(
+        title: Text('${typeNameOf(s.type)}详情'),
+        actions: [
+          DetailModeButton(
+            mode: _viewMode,
+            onChanged: (mode) => setState(() => _viewMode = mode),
+          ),
+        ],
+      ),
       body: Column(children: [
         Expanded(
           flex: 3,
@@ -135,9 +147,25 @@ class _SessionDetailState extends State<SessionDetail> {
                   ),
                   children: [
                     baseLayer,
-                    PolylineLayer(polylines: [
-                      Polyline(points: gcj, strokeWidth: 5, color: color),
-                    ]),
+                    // 轨迹模式画连线；足迹点模式逐个显示采样点
+                    if (_viewMode == DetailViewMode.track)
+                      PolylineLayer(polylines: [
+                        Polyline(points: gcj, strokeWidth: 5, color: color),
+                      ])
+                    else
+                      CircleLayer(
+                        circles: [
+                          for (final p in gcj)
+                            CircleMarker(
+                              point: p,
+                              radius: 4,
+                              color: color,
+                              borderColor: Colors.white,
+                              borderStrokeWidth: 1,
+                              useRadiusInMeter: false,
+                            ),
+                        ],
+                      ),
                     MarkerLayer(markers: markers),
                   ],
                 )
