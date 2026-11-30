@@ -58,6 +58,10 @@ class _SessionDetailState extends State<SessionDetail> {
     final color = Color(typeColorOf(s.type));
     final start = DateTime.fromMillisecondsSinceEpoch(s.startedAt);
     final startStr = formatDateTime(start);
+    final endStr = s.endedAt == null
+        ? '--'
+        : formatDateTime(DateTime.fromMillisecondsSinceEpoch(s.endedAt!));
+    final altitude = altitudeRange(_points);
 
     final offline = settings.activeOffline;
     final TileLayer baseLayer;
@@ -150,14 +154,24 @@ class _SessionDetailState extends State<SessionDetail> {
             ),
             child: SingleChildScrollView(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(startStr,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                // 顶部信息行：开始时间 / 结束时间 / 时长
+                Row(children: [
+                  Expanded(child: _cell(startStr, '开始时间')),
+                  Expanded(child: _cell(endStr, '结束时间')),
+                  Expanded(child: _cell(_fmtDur(s.duration), '时长')),
+                ]),
                 const SizedBox(height: 16),
                 Row(children: [
                   Expanded(child: _cell('${(s.distance / 1000).toStringAsFixed(2)}km', '里程')),
-                  Expanded(child: _cell(_fmtDur(s.duration), '时长')),
                   Expanded(child: _cell('${kmh(s.avgSpeed).toStringAsFixed(1)}km/h', '均速')),
-                  Expanded(child: _cell('${kmh(s.maxSpeed).toStringAsFixed(1)}km/h', '最高')),
+                  Expanded(
+                      child: _cell(
+                          '${kmh(s.maxSpeed).toStringAsFixed(1)}km/h', '最高速')),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(child: _cell(formatAltitudeValue(altitude.min), '最低海拔')),
+                  Expanded(child: _cell(formatAltitudeValue(altitude.max), '最高海拔')),
                 ]),
                 const SizedBox(height: 12),
                 Text('${s.pointCount} 个轨迹点',

@@ -110,3 +110,15 @@ int typeColorOf(String raw) =>
     typeColors[normalizeType(raw)] ?? 0xFF185FA5;
 
 double kmh(double mps) => mps * 3.6;
+
+/// 从轨迹点中计算海拔极值；忽略非有限值（损坏或缺失的高度数据）。
+({double? min, double? max}) altitudeRange(Iterable<TrackPoint> points) {
+  double? minAlt, maxAlt;
+  for (final p in points) {
+    final a = p.altitude;
+    if (!a.isFinite) continue;
+    if (minAlt == null || a < minAlt) minAlt = a;
+    if (maxAlt == null || a > maxAlt) maxAlt = a;
+  }
+  return (min: minAlt, max: maxAlt);
+}
