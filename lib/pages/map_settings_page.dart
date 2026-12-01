@@ -102,7 +102,7 @@ class MapSettingsPage extends StatelessWidget {
           const SizedBox(height: 8),
           FilledButton.tonalIcon(
             icon: const Icon(Icons.download),
-            label: const Text('下载当前省份离线包'),
+            label: const Text('下载当前城市 / 省份离线包'),
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(

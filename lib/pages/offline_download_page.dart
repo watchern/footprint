@@ -8,12 +8,15 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/cities.dart';
 import '../core/location_provider.dart';
 import '../core/map_settings.dart';
 import '../core/mbtiles_writer.dart';
 import '../core/provinces.dart';
 import '../core/tile_downloader.dart';
 import '../core/tile_source.dart';
+
+enum DownloadScope { city, province }
 
 /// 在后台 isolate 中逐层统计瓦片数，避免阻塞下拉交互。
 Map<int, int> _estimateZoomCounts(List<dynamic> args) {
@@ -30,8 +33,11 @@ class OfflineDownloadPage extends StatefulWidget {
 }
 
 class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
+  DownloadScope _scope = DownloadScope.city;
   List<Province> _provinces = [];
   Province? _province;
+  List<City> _cities = [];
+  City? _city;
   int _minZoom = 10;
   int _maxZoom = 13;
   bool _agreed = false;
@@ -61,22 +67,41 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
   Future<void> _init() async {
     final loc = context.read<LocationProvider>();
     final maxAllowed = context.read<MapSettings>().effectiveSource.maxZoom;
-    final list = await ProvinceRepository.load();
+    final loaded = await Future.wait([
+      ProvinceRepository.load(),
+      CityRepository.load(),
+    ]);
+    final provinces = loaded[0] as List<Province>;
+    final cities = loaded[1] as List<City>;
     final pos = loc.position;
-    Province? found;
+    City? foundCity;
+    Province? foundProvince;
     if (pos != null) {
-      found = findProvinceAt(list, pos.latitude, pos.longitude);
+      foundCity = findCityAt(cities, pos.latitude, pos.longitude);
+      foundProvince = findProvinceAt(provinces, pos.latitude, pos.longitude);
     }
     if (!mounted) return;
     final zoomRange = clampZoomRange(_minZoom, _maxZoom, maxAllowed);
     setState(() {
-      _provinces = list;
-      _province = found ?? _provinces.first;
+      _provinces = provinces;
+      _cities = cities;
+      _province = foundProvince ?? provinces.first;
+      _city = foundCity ??
+          cities.firstWhere((c) => c.province == _province!.name,
+              orElse: () => cities.first);
+      if (foundCity != null) {
+        _province = provinces.firstWhere(
+            (e) => e.name == foundCity!.province,
+            orElse: () => _province!);
+      }
+      _scope = foundCity != null ? DownloadScope.city : DownloadScope.province;
       _minZoom = zoomRange[0];
       _maxZoom = zoomRange[1];
-      _message = found == null && pos != null
-          ? '当前定位不在内置省界范围内，已默认选择 ${_province!.name}，可手动切换。'
-          : null;
+      _message = pos == null
+          ? '尚未获取当前位置，已默认选择 ${_city!.name}，可点「定位」自动识别所在城市。'
+          : foundCity == null
+              ? '当前位置未匹配到城市边界，已使用省级范围，可手动切换。'
+              : null;
     });
     _scheduleEstimate();
   }
@@ -94,9 +119,21 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     _estimate = total;
   }
 
+  List<List<List<List<double>>>>? get _currentPolygons {
+    if (_scope == DownloadScope.city) return _city?.polygons;
+    return _province?.polygons;
+  }
+
+  String get _areaName {
+    if (_scope == DownloadScope.city && _city != null) {
+      return '${_city!.province} ${_city!.name}';
+    }
+    return _province?.name ?? '';
+  }
+
   void _scheduleEstimate() {
-    final province = _province;
-    if (province == null) return;
+    final polygons = _currentPolygons;
+    if (polygons == null) return;
     _estimateTimer?.cancel();
     final generation = ++_estimateGeneration;
     setState(() {
@@ -106,7 +143,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     final maxAllowed = context.read<MapSettings>().effectiveSource.maxZoom;
     _estimateTimer = Timer(const Duration(milliseconds: 120), () async {
       final counts = await compute(_estimateZoomCounts, <dynamic>[
-        province.polygons,
+        polygons,
         6,
         maxAllowed,
       ]);
@@ -131,19 +168,32 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     }
     final p = await loc.acquireReliable();
     if (!mounted || p == null) return;
-    final found = findProvinceAt(_provinces, p.latitude, p.longitude);
-    if (found == null) {
+    final foundCity = findCityAt(_cities, p.latitude, p.longitude);
+    final foundProvince = findProvinceAt(_provinces, p.latitude, p.longitude);
+    if (foundCity == null && foundProvince == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('当前位置不在内置省界范围内，请手动选择省份')));
+          const SnackBar(content: Text('当前位置不在内置边界范围内，请手动选择区域')));
       return;
     }
-    setState(() => _province = found);
+    setState(() {
+      if (foundCity != null) {
+        _city = foundCity;
+        _province = _provinces.firstWhere(
+            (e) => e.name == foundCity.province,
+            orElse: () => _province ?? _provinces.first);
+        _scope = DownloadScope.city;
+      } else if (foundProvince != null) {
+        _province = foundProvince;
+        _scope = DownloadScope.province;
+      }
+    });
     _scheduleEstimate();
   }
 
   Future<void> _start() async {
-    final province = _province;
-    if (province == null || !_agreed) return;
+    final polygons = _currentPolygons;
+    if (polygons == null || !_agreed) return;
+    final areaName = _areaName;
     final settings = context.read<MapSettings>();
     final src = settings.effectiveSource;
     final zoomRange = clampZoomRange(_minZoom, _maxZoom, src.maxZoom);
@@ -165,7 +215,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
       await writer.open();
       final tiles = <TileCoord>[];
       for (var z = minZ; z <= maxZ; z++) {
-        tiles.addAll(tilesForProvince(province, z));
+        tiles.addAll(tilesForPolygons(polygons, z));
       }
       final res = await TileDownloader.download(
         tiles: tiles,
@@ -186,7 +236,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
         }
         return;
       }
-      final name = '${province.name} ${src.name} z$minZ-$maxZ';
+      final name = '$areaName ${src.name} z$minZ-$maxZ';
       await writer.finish(
         name: name,
         coordSystem: src.coordSystem,
@@ -257,7 +307,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     final progress = _total == 0 ? 0.0 : (_done / _total).clamp(0.0, 1.0);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('下载省份离线包')),
+      appBar: AppBar(title: const Text('下载离线包')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -269,6 +319,26 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
               child: Text('镜像：${settings.effectiveUrlTemplate}',
                   style: const TextStyle(fontSize: 10, color: Colors.grey)),
             ),
+          const SizedBox(height: 12),
+          SegmentedButton<DownloadScope>(
+            segments: const [
+              ButtonSegment(
+                  value: DownloadScope.city,
+                  icon: Icon(Icons.location_city, size: 16),
+                  label: Text('当前城市')),
+              ButtonSegment(
+                  value: DownloadScope.province,
+                  icon: Icon(Icons.map, size: 16),
+                  label: Text('整个省份')),
+            ],
+            selected: {_scope},
+            onSelectionChanged: _busy
+                ? null
+                : (set) {
+                    setState(() => _scope = set.first);
+                    _scheduleEstimate();
+                  },
+          ),
           const SizedBox(height: 12),
           Row(children: [
             Expanded(
@@ -287,7 +357,14 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
                 onChanged: _busy
                     ? null
                     : (v) {
-                        setState(() => _province = v);
+                        setState(() {
+                          _province = v;
+                          if (_scope == DownloadScope.city && v != null) {
+                            _city = _cities.firstWhere(
+                                (c) => c.province == v.name,
+                                orElse: () => _cities.first);
+                          }
+                        });
                         _scheduleEstimate();
                       },
               ),
@@ -299,6 +376,29 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
               label: const Text('定位'),
             ),
           ]),
+          if (_scope == DownloadScope.city) ...[
+            const SizedBox(height: 12),
+            DropdownButtonFormField<City>(
+              initialValue: _city,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                labelText: '城市',
+                isDense: true,
+              ),
+              items: _cities
+                  .where((c) => c.province == _province?.name)
+                  .map((c) =>
+                      DropdownMenuItem(value: c, child: Text(c.name)))
+                  .toList(),
+              onChanged: _busy
+                  ? null
+                  : (v) {
+                      setState(() => _city = v);
+                      _scheduleEstimate();
+                    },
+            ),
+          ],
           if (_message != null) ...[
             const SizedBox(height: 8),
             Text(_message!,
@@ -332,7 +432,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
                     style: const TextStyle(fontSize: 14)),
                 const SizedBox(height: 4),
                 Text('按每张约 15 KB 估算，约 ${(_estimate * 15 / 1024).round()} MB。'
-                    '实际以省界轮廓与瓦片服务返回为准。',
+                    '实际以${_scope == DownloadScope.city ? '城市边界' : '省界轮廓'}与瓦片服务返回为准。',
                     style: const TextStyle(fontSize: 11, color: Colors.grey)),
                 if (_estimate > 200000)
                   Padding(
@@ -373,7 +473,10 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
           ],
           const SizedBox(height: 12),
           FilledButton.icon(
-            onPressed: _busy || !_agreed || _province == null || _estimate == 0
+            onPressed: _busy ||
+                    !_agreed ||
+                    _currentPolygons == null ||
+                    _estimate == 0
                 ? null
                 : _start,
             icon: const Icon(Icons.download),
