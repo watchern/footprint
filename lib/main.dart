@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'core/app_nav.dart';
 import 'core/app_theme.dart';
 import 'core/db.dart';
+import 'core/download_manager.dart';
 import 'core/location_provider.dart';
 import 'core/map_settings.dart';
 import 'core/tracker.dart';
@@ -34,6 +35,9 @@ class LocalFootprintsApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => Tracker()),
         ChangeNotifierProvider(create: (_) => LocationProvider()),
         ChangeNotifierProvider(create: (_) => MapSettings()..load()),
+        ChangeNotifierProvider(
+            create: (ctx) =>
+                DownloadManager(ctx.read<MapSettings>())..load()),
         ChangeNotifierProvider(create: (_) => AppNav()),
         ChangeNotifierProvider(create: (_) => ThemeSettings()..load()),
       ],

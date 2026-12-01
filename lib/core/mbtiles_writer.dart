@@ -55,6 +55,26 @@ class MbTilesWriter {
     );
   }
 
+  /// 已完成（可续传）的瓦片键，键格式为 z/x/y（XYZ 的 y）。
+  Future<Set<String>> existingTileKeys() async {
+    final db = _db;
+    if (db == null) return <String>{};
+    final rows = await db.query('tiles',
+        columns: ['zoom_level', 'tile_column', 'tile_row']);
+    return rows.map((r) {
+      final z = (r['zoom_level'] as num).toInt();
+      final x = (r['tile_column'] as num).toInt();
+      final row = (r['tile_row'] as num).toInt();
+      return '$z/$x/${mbtilesRow(z, row)}';
+    }).toSet();
+  }
+
+  /// 暂停时保留已下载瓦片，仅关闭数据库供下次续传。
+  Future<void> closeForResume() async {
+    await _db?.close();
+    _db = null;
+  }
+
   Future<void> finish({
     required String name,
     required CoordSystem coordSystem,

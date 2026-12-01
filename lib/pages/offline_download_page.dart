@@ -1,22 +1,28 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
-import 'package:uuid/uuid.dart';
 
 import '../core/cities.dart';
+import '../core/download_manager.dart';
 import '../core/location_provider.dart';
 import '../core/map_settings.dart';
-import '../core/mbtiles_writer.dart';
 import '../core/provinces.dart';
-import '../core/tile_downloader.dart';
-import '../core/tile_source.dart';
 
 enum DownloadScope { city, province }
+
+/// 按范围固定层级：城市看街道用 z13–z16，省级只做概览 z13。
+List<int> zoomRangeForScope(DownloadScope scope, int sourceMaxZoom) {
+  final hi = sourceMaxZoom.clamp(6, 19);
+  if (scope == DownloadScope.city) {
+    final maxZ = 16 < hi ? 16 : hi;
+    final minZ = 13 < maxZ ? 13 : maxZ;
+    return [minZ, maxZ];
+  }
+  final z = 13 < hi ? 13 : hi;
+  return [z, z];
+}
 
 /// 在后台 isolate 中逐层统计瓦片数，避免阻塞下拉交互。
 Map<int, int> _estimateZoomCounts(List<dynamic> args) {
@@ -24,7 +30,7 @@ Map<int, int> _estimateZoomCounts(List<dynamic> args) {
   return estimateTileCountsPerZoom(polygons, args[1] as int, args[2] as int);
 }
 
-/// 从当前在线底图源下载「当前省份」的瓦片并生成离线包。
+/// 从在线底图源下载「当前城市 / 整个省份」的瓦片并生成离线包。
 class OfflineDownloadPage extends StatefulWidget {
   const OfflineDownloadPage({super.key});
 
@@ -38,13 +44,9 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
   Province? _province;
   List<City> _cities = [];
   City? _city;
-  int _minZoom = 10;
-  int _maxZoom = 13;
+  int _minZoom = 13;
+  int _maxZoom = 16;
   bool _agreed = false;
-  bool _busy = false;
-  bool _cancelled = false;
-  int _done = 0;
-  int _total = 0;
   int _estimate = 0;
   bool _estimating = false;
   Map<int, int> _zoomCounts = {};
@@ -81,20 +83,22 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
       foundProvince = findProvinceAt(provinces, pos.latitude, pos.longitude);
     }
     if (!mounted) return;
-    final zoomRange = clampZoomRange(_minZoom, _maxZoom, maxAllowed);
+    final scope = foundCity != null ? DownloadScope.city : DownloadScope.province;
+    final zoomRange = zoomRangeForScope(scope, maxAllowed);
+    var province = foundProvince ?? provinces.first;
+    City? city = foundCity;
+    if (foundCity != null) {
+      province = provinces.firstWhere((e) => e.name == foundCity!.province,
+          orElse: () => province);
+    }
+    city ??= cities.firstWhere((c) => c.province == province.name,
+        orElse: () => cities.first);
     setState(() {
       _provinces = provinces;
       _cities = cities;
-      _province = foundProvince ?? provinces.first;
-      _city = foundCity ??
-          cities.firstWhere((c) => c.province == _province!.name,
-              orElse: () => cities.first);
-      if (foundCity != null) {
-        _province = provinces.firstWhere(
-            (e) => e.name == foundCity!.province,
-            orElse: () => _province!);
-      }
-      _scope = foundCity != null ? DownloadScope.city : DownloadScope.province;
+      _province = province;
+      _city = city;
+      _scope = scope;
       _minZoom = zoomRange[0];
       _maxZoom = zoomRange[1];
       _message = pos == null
@@ -104,6 +108,18 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
               : null;
     });
     _scheduleEstimate();
+  }
+
+  List<List<List<List<double>>>>? get _currentPolygons {
+    if (_scope == DownloadScope.city) return _city?.polygons;
+    return _province?.polygons;
+  }
+
+  String get _areaName {
+    if (_scope == DownloadScope.city && _city != null) {
+      return '${_city!.province} ${_city!.name}';
+    }
+    return _province?.name ?? '';
   }
 
   /// 下拉切换只做缓存求和，真正的扫描线计算在后台进行。
@@ -117,18 +133,6 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
       total += _zoomCounts[z] ?? 0;
     }
     _estimate = total;
-  }
-
-  List<List<List<List<double>>>>? get _currentPolygons {
-    if (_scope == DownloadScope.city) return _city?.polygons;
-    return _province?.polygons;
-  }
-
-  String get _areaName {
-    if (_scope == DownloadScope.city && _city != null) {
-      return '${_city!.province} ${_city!.name}';
-    }
-    return _province?.name ?? '';
   }
 
   void _scheduleEstimate() {
@@ -156,6 +160,19 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     });
   }
 
+  void _changeScope(DownloadScope scope) {
+    final range = zoomRangeForScope(
+      scope,
+      context.read<MapSettings>().effectiveSource.maxZoom,
+    );
+    setState(() {
+      _scope = scope;
+      _minZoom = range[0];
+      _maxZoom = range[1];
+    });
+    _scheduleEstimate();
+  }
+
   Future<void> _locate() async {
     final loc = context.read<LocationProvider>();
     final ok = await loc.start(requestIfNeeded: true);
@@ -175,139 +192,114 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
           const SnackBar(content: Text('当前位置不在内置边界范围内，请手动选择区域')));
       return;
     }
-    setState(() {
-      if (foundCity != null) {
+    if (foundCity != null) {
+      _changeScope(DownloadScope.city);
+      setState(() {
         _city = foundCity;
-        _province = _provinces.firstWhere(
-            (e) => e.name == foundCity.province,
+        _province = _provinces.firstWhere((e) => e.name == foundCity.province,
             orElse: () => _province ?? _provinces.first);
-        _scope = DownloadScope.city;
-      } else if (foundProvince != null) {
-        _province = foundProvince;
-        _scope = DownloadScope.province;
-      }
-    });
+      });
+    } else if (foundProvince != null) {
+      _changeScope(DownloadScope.province);
+      setState(() => _province = foundProvince);
+    }
     _scheduleEstimate();
   }
 
-  Future<void> _start() async {
-    final polygons = _currentPolygons;
-    if (polygons == null || !_agreed) return;
-    final areaName = _areaName;
-    final settings = context.read<MapSettings>();
-    final src = settings.effectiveSource;
-    final zoomRange = clampZoomRange(_minZoom, _maxZoom, src.maxZoom);
-    final minZ = zoomRange[0], maxZ = zoomRange[1];
-    if (minZ > maxZ || _estimate <= 0) return;
-
-    setState(() {
-      _busy = true;
-      _cancelled = false;
-      _done = 0;
-      _total = _estimate;
-    });
-
-    final dir = await getApplicationDocumentsDirectory();
-    final id = const Uuid().v4();
-    final outPath = p.join(dir.path, 'offline', '$id.mbtiles');
-    final writer = MbTilesWriter(outPath);
-    try {
-      await writer.open();
-      final tiles = <TileCoord>[];
-      for (var z = minZ; z <= maxZ; z++) {
-        tiles.addAll(tilesForPolygons(polygons, z));
-      }
-      final res = await TileDownloader.download(
-        tiles: tiles,
-        urlTemplate: settings.effectiveUrlTemplate,
-        subdomains: src.subdomains,
-        key: settings.tiandituKey,
-        writer: writer,
-        isCancelled: () => _cancelled,
-        onProgress: (done, total) {
-          if (mounted) setState(() => _done = done);
-        },
-      );
-      if (res.cancelled) {
-        await writer.discard();
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('已取消下载')));
-        }
-        return;
-      }
-      final name = '$areaName ${src.name} z$minZ-$maxZ';
-      await writer.finish(
-        name: name,
-        coordSystem: src.coordSystem,
-        minZoom: minZ,
-        maxZoom: maxZ,
-        tileCount: res.downloaded,
-      );
-      final countFile = File(outPath);
-      final pkg = OfflinePackage(
-        id: id,
-        name: name,
-        path: outPath,
-        coordSystem: src.coordSystem,
-        minZoom: minZ,
-        maxZoom: maxZ,
-        tileCount: res.downloaded,
-        sizeBytes: await countFile.length(),
-        importedAt: DateTime.now(),
-      );
-      await settings.addOfflinePackage(pkg);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('下载完成：${res.downloaded} 张瓦片'
-              '${res.failed > 0 ? '，${res.failed} 张失败' : ''}')));
-      Navigator.pop(context);
-    } catch (e) {
-      await writer.discard();
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('下载失败：$e')));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  Future<void> _enqueue() async {
+    final province = _province;
+    if (province == null || !_agreed || _estimate <= 0) return;
+    final manager = context.read<DownloadManager>();
+    final ok = await manager.enqueue(
+      provinceName: province.name,
+      cityName: _scope == DownloadScope.city ? _city?.name : null,
+      minZoom: _minZoom,
+      maxZoom: _maxZoom,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(ok
+            ? '「$_areaName」已加入下载队列，可继续添加其他城市'
+            : '该区域与层级已在队列中')));
   }
 
-  Widget _zoomPicker(
-    String label,
-    int value,
-    int maxAllowed,
-    bool enabled,
-    ValueChanged<int> onChanged,
-  ) {
-    final upper = maxAllowed.clamp(6, 19);
-    return Expanded(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: const TextStyle(fontSize: 12)),
-        const SizedBox(height: 4),
-        DropdownButtonFormField<int>(
-          initialValue: value.clamp(6, upper),
-          decoration: const InputDecoration(
-              border: OutlineInputBorder(), isDense: true),
-          items: List.generate(
-            upper - 5,
-            (i) => i + 6,
-          ).map((z) => DropdownMenuItem(value: z, child: Text('z$z'))).toList(),
-          onChanged: enabled
-              ? (v) {
-                  if (v != null) onChanged(v);
-                }
-              : null,
-        ),
-      ]),
+  Widget _queueSection(DownloadManager manager) {
+    if (manager.tasks.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 16),
+        const Text('下载队列',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+        const SizedBox(height: 8),
+        ...manager.tasks.map((t) {
+          final progress = t.total == 0
+              ? 0.0
+              : (t.done / t.total).clamp(0.0, 1.0);
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(
+                      child: Text(t.areaName,
+                          style: const TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w500))),
+                  Text(t.statusLabel,
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: t.status == DownloadStatus.failed
+                              ? Theme.of(context).colorScheme.error
+                              : Theme.of(context).colorScheme.primary)),
+                ]),
+                const SizedBox(height: 4),
+                Text('z${t.minZoom}-${t.maxZoom} · ${t.done}/${t.total} 张',
+                    style: const TextStyle(fontSize: 11)),
+                if (t.status == DownloadStatus.running ||
+                    t.status == DownloadStatus.queued ||
+                    t.status == DownloadStatus.paused)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: LinearProgressIndicator(value: progress),
+                  ),
+                if (t.error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(t.error!,
+                        style: TextStyle(
+                            fontSize: 11,
+                            color: Theme.of(context).colorScheme.error)),
+                  ),
+                Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  if (t.status == DownloadStatus.running ||
+                      t.status == DownloadStatus.queued)
+                    TextButton(
+                        onPressed: () => manager.pause(t.id),
+                        child: const Text('暂停')),
+                  if (t.status == DownloadStatus.paused ||
+                      t.status == DownloadStatus.failed)
+                    TextButton(
+                        onPressed: () => manager.resume(t.id),
+                        child: const Text('继续')),
+                  TextButton(
+                      onPressed: () => manager.cancel(t.id),
+                      child: Text(t.status == DownloadStatus.done
+                          ? '移除记录'
+                          : '取消')),
+                ]),
+              ]),
+            ),
+          );
+        }),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<MapSettings>();
+    final manager = context.watch<DownloadManager>();
     final src = settings.effectiveSource;
-    final progress = _total == 0 ? 0.0 : (_done / _total).clamp(0.0, 1.0);
 
     return Scaffold(
       appBar: AppBar(title: const Text('下载离线包')),
@@ -335,12 +327,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
                   label: Text('整个省份')),
             ],
             selected: {_scope},
-            onSelectionChanged: _busy
-                ? null
-                : (set) {
-                    setState(() => _scope = set.first);
-                    _scheduleEstimate();
-                  },
+            onSelectionChanged: (set) => _changeScope(set.first),
           ),
           const SizedBox(height: 12),
           Row(children: [
@@ -357,24 +344,21 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
                     .map((p) =>
                         DropdownMenuItem(value: p, child: Text(p.name)))
                     .toList(),
-                onChanged: _busy
-                    ? null
-                    : (v) {
-                        setState(() {
-                          _province = v;
-                          if (_scope == DownloadScope.city && v != null) {
-                            _city = _cities.firstWhere(
-                                (c) => c.province == v.name,
-                                orElse: () => _cities.first);
-                          }
-                        });
-                        _scheduleEstimate();
-                      },
+                onChanged: (v) {
+                  setState(() {
+                    _province = v;
+                    if (_scope == DownloadScope.city && v != null) {
+                      _city = _cities.firstWhere((c) => c.province == v.name,
+                          orElse: () => _cities.first);
+                    }
+                  });
+                  _scheduleEstimate();
+                },
               ),
             ),
             const SizedBox(width: 8),
             OutlinedButton.icon(
-              onPressed: _busy ? null : _locate,
+              onPressed: _locate,
               icon: const Icon(Icons.my_location, size: 18),
               label: const Text('定位'),
             ),
@@ -391,15 +375,12 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
               ),
               items: _cities
                   .where((c) => c.province == _province?.name)
-                  .map((c) =>
-                      DropdownMenuItem(value: c, child: Text(c.name)))
+                  .map((c) => DropdownMenuItem(value: c, child: Text(c.name)))
                   .toList(),
-              onChanged: _busy
-                  ? null
-                  : (v) {
-                      setState(() => _city = v);
-                      _scheduleEstimate();
-                    },
+              onChanged: (v) {
+                setState(() => _city = v);
+                _scheduleEstimate();
+              },
             ),
           ],
           if (_message != null) ...[
@@ -408,22 +389,22 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
                 style: const TextStyle(fontSize: 12, color: Colors.orange)),
           ],
           const SizedBox(height: 16),
-          Row(children: [
-            _zoomPicker('最小层级', _minZoom, src.maxZoom, !_busy, (v) => setState(() {
-                  _minZoom = v;
-                  if (_maxZoom < v) _maxZoom = v;
-                  _recompute();
-                })),
-            const SizedBox(width: 12),
-            _zoomPicker('最大层级', _maxZoom, src.maxZoom, !_busy, (v) => setState(() {
-                  _maxZoom = v;
-                  if (_minZoom > v) _minZoom = v;
-                  _recompute();
-                })),
-          ]),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest
+                  .withValues(alpha: 0.4),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              '下载层级：z$_minZoom${_minZoom == _maxZoom ? '' : '–z$_maxZoom'}'
+              '（${_scope == DownloadScope.city ? '城市街道级' : '省级概览'}，已按范围固定）',
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text('当前源最高支持 z${src.maxZoom}，已自动限制可选范围。',
+            child: Text('当前源最高支持 z${src.maxZoom}，层级已自动限制。',
                 style: const TextStyle(fontSize: 11, color: Colors.grey)),
           ),
           const SizedBox(height: 16),
@@ -437,14 +418,6 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
                 Text('按每张约 15 KB 估算，约 ${(_estimate * 15 / 1024).round()} MB。'
                     '实际以${_scope == DownloadScope.city ? '城市边界' : '省界轮廓'}与瓦片服务返回为准。',
                     style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                if (_estimate > 200000)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text('数量较大，建议缩小层级范围。',
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(context).colorScheme.error)),
-                  ),
               ]),
             ),
           ),
@@ -452,39 +425,26 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
           Text(
             '提示：批量下载瓦片可能违反地图服务方的使用条款。'
             '请确认你已获得该源（或你的自定义镜像）的离线缓存授权；'
-            '下载内容仅保存在本机，本应用不承担因第三方条款产生的责任。',
+            '下载内容仅保存在本机。下载任务在退出本页后仍会继续，可排队多个城市。',
             style: const TextStyle(fontSize: 11, height: 1.5),
           ),
           CheckboxListTile(
             value: _agreed,
-            onChanged: _busy ? null : (v) => setState(() => _agreed = v ?? false),
+            onChanged: (v) => setState(() => _agreed = v ?? false),
             title: const Text('我已确认并获得该瓦片源的离线缓存授权',
                 style: TextStyle(fontSize: 12)),
             controlAffinity: ListTileControlAffinity.leading,
             dense: true,
           ),
-          if (_busy) ...[
-            const SizedBox(height: 12),
-            LinearProgressIndicator(value: progress),
-            const SizedBox(height: 6),
-            Text('$_done / $_total 张${_cancelled ? '（正在取消…）' : ''}',
-                style: const TextStyle(fontSize: 12)),
-            TextButton(
-              onPressed: () => setState(() => _cancelled = true),
-              child: const Text('取消下载'),
-            ),
-          ],
           const SizedBox(height: 12),
           FilledButton.icon(
-            onPressed: _busy ||
-                    !_agreed ||
-                    _currentPolygons == null ||
-                    _estimate == 0
+            onPressed: !_agreed || _currentPolygons == null || _estimate == 0
                 ? null
-                : _start,
-            icon: const Icon(Icons.download),
-            label: Text(_busy ? '下载中…' : '开始下载并生成离线包'),
+                : _enqueue,
+            icon: const Icon(Icons.add_task),
+            label: const Text('加入下载队列'),
           ),
+          _queueSection(manager),
         ],
       ),
     );
