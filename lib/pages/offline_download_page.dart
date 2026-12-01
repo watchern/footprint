@@ -277,6 +277,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     String label,
     int value,
     int maxAllowed,
+    bool enabled,
     ValueChanged<int> onChanged,
   ) {
     final upper = maxAllowed.clamp(6, 19);
@@ -292,9 +293,11 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
             upper - 5,
             (i) => i + 6,
           ).map((z) => DropdownMenuItem(value: z, child: Text('z$z'))).toList(),
-          onChanged: (v) {
-            if (v != null) onChanged(v);
-          },
+          onChanged: enabled
+              ? (v) {
+                  if (v != null) onChanged(v);
+                }
+              : null,
         ),
       ]),
     );
@@ -406,13 +409,13 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
           ],
           const SizedBox(height: 16),
           Row(children: [
-            _zoomPicker('最小层级', _minZoom, src.maxZoom, (v) => setState(() {
+            _zoomPicker('最小层级', _minZoom, src.maxZoom, !_busy, (v) => setState(() {
                   _minZoom = v;
                   if (_maxZoom < v) _maxZoom = v;
                   _recompute();
                 })),
             const SizedBox(width: 12),
-            _zoomPicker('最大层级', _maxZoom, src.maxZoom, (v) => setState(() {
+            _zoomPicker('最大层级', _maxZoom, src.maxZoom, !_busy, (v) => setState(() {
                   _maxZoom = v;
                   if (_minZoom > v) _minZoom = v;
                   _recompute();
