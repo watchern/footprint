@@ -22,11 +22,22 @@ import 'tile_source.dart';
 
 enum DownloadStatus { queued, running, paused, done, cancelled, failed }
 
+/// 同一城市 + 同一底图源模板只对应一个离线包 id，重复下载会覆盖旧包。
+String offlinePackageKey(
+  String provinceName,
+  String cityName,
+  String urlTemplate,
+) =>
+    const Uuid().v5(
+      Namespace.url.value,
+      '$provinceName|$cityName|$urlTemplate',
+    );
+
 class DownloadTask {
   final String id;
   final String areaName;
   final String provinceName;
-  final String? cityName;
+  final String cityName;
   final int minZoom;
   final int maxZoom;
 
@@ -47,7 +58,7 @@ class DownloadTask {
     required this.id,
     required this.areaName,
     required this.provinceName,
-    this.cityName,
+    required this.cityName,
     required this.minZoom,
     required this.maxZoom,
     required this.urlTemplate,
@@ -61,6 +72,9 @@ class DownloadTask {
     this.done = 0,
     this.error,
   });
+
+  /// 下载过程中的临时文件；成功后再原子替换正式离线包。
+  String get tempPath => '$outputPath.downloading';
 
   bool get isActive =>
       status == DownloadStatus.queued || status == DownloadStatus.running;
@@ -88,7 +102,7 @@ class DownloadTask {
         id: m['id'] as String,
         areaName: m['areaName'] as String,
         provinceName: m['provinceName'] as String,
-        cityName: m['cityName'] as String?,
+        cityName: m['cityName'] as String? ?? '',
         minZoom: (m['minZoom'] as num).toInt(),
         maxZoom: (m['maxZoom'] as num).toInt(),
         urlTemplate: m['urlTemplate'] as String,
@@ -149,6 +163,7 @@ class DownloadManager extends ChangeNotifier {
         final list = jsonDecode(raw) as List;
         _tasks = list
             .map((e) => DownloadTask.fromMap(Map<String, dynamic>.from(e as Map)))
+            .where((t) => t.cityName.isNotEmpty)
             .toList();
         // 上次运行中被中断的任务重新入队，已下载瓦片会被跳过。
         for (final t in _tasks) {
@@ -173,32 +188,30 @@ class DownloadManager extends ChangeNotifier {
     );
   }
 
-  /// 返回 false 表示同区域同层级的任务已在队列中。
+  /// 返回 false 表示该城市 + 该底图源已有正在进行的任务。
+  /// 已完成的历史任务会被新任务替换，成功后覆盖旧离线包。
   Future<bool> enqueue({
     required String provinceName,
-    String? cityName,
+    required String cityName,
     required int minZoom,
     required int maxZoom,
   }) async {
-    final areaName = cityName == null ? provinceName : '$provinceName $cityName';
-    final duplicate = _tasks.any((t) =>
-        t.isActive &&
-        t.areaName == areaName &&
-        t.minZoom == minZoom &&
-        t.maxZoom == maxZoom);
-    if (duplicate) return false;
+    final urlTemplate = settings.effectiveUrlTemplate;
+    final id = offlinePackageKey(provinceName, cityName, urlTemplate);
+    if (_tasks.any((t) => t.id == id && t.isActive)) return false;
 
     final src = settings.effectiveSource;
     final dir = await getApplicationDocumentsDirectory();
-    final id = const Uuid().v4();
+    // 保留已完成任务的离线包记录，只移除队列里的旧条目。
+    _tasks.removeWhere((t) => t.id == id);
     final task = DownloadTask(
       id: id,
-      areaName: areaName,
+      areaName: '$provinceName $cityName',
       provinceName: provinceName,
       cityName: cityName,
       minZoom: minZoom,
       maxZoom: maxZoom,
-      urlTemplate: settings.effectiveUrlTemplate,
+      urlTemplate: urlTemplate,
       subdomains: src.subdomains,
       tiandituKey: settings.tiandituKey,
       coordSystem: src.coordSystem,
@@ -245,22 +258,16 @@ class DownloadManager extends ChangeNotifier {
     if (t.status == DownloadStatus.cancelled) _pump();
   }
 
+  /// 只移除任务记录，不删除已生成的离线包；删除离线包请在设置页操作。
   Future<void> remove(String id) async {
-    final f = File(_tasks.firstWhere((e) => e.id == id).outputPath);
-    if (f.existsSync()) await f.delete();
+    final temp = File(_tasks.firstWhere((e) => e.id == id).tempPath);
+    if (temp.existsSync()) await temp.delete();
     _tasks.removeWhere((e) => e.id == id);
     await _persist();
     notifyListeners();
   }
 
   Future<List<List<List<List<double>>>>?> _polygonsFor(DownloadTask t) async {
-    if (t.cityName == null) {
-      final provinces = await ProvinceRepository.load();
-      for (final p in provinces) {
-        if (p.name == t.provinceName) return p.polygons;
-      }
-      return null;
-    }
     final cities = await CityRepository.load();
     for (final c in cities) {
       if (c.province == t.provinceName && c.name == t.cityName) {
@@ -297,7 +304,7 @@ class DownloadManager extends ChangeNotifier {
 
     final dir = File(task.outputPath).parent;
     if (!dir.existsSync()) await dir.create(recursive: true);
-    final writer = MbTilesWriter(task.outputPath);
+    final writer = MbTilesWriter(task.tempPath);
     try {
       await writer.open();
       final polygons = await _polygonsFor(task);
@@ -351,7 +358,13 @@ class DownloadManager extends ChangeNotifier {
         maxZoom: task.maxZoom,
         tileCount: task.done,
       );
-      final file = File(task.outputPath);
+      // 同城市 + 同源只保留一份：用新包原子替换旧文件与旧登记。
+      if (settings.activeOfflineId == task.id) {
+        await settings.setActiveOffline(null);
+      }
+      final old = File(task.outputPath);
+      if (old.existsSync()) await old.delete();
+      final file = await File(task.tempPath).rename(task.outputPath);
       await settings.addOfflinePackage(OfflinePackage(
         id: task.id,
         name: '${task.areaName} z${task.minZoom}-${task.maxZoom}',

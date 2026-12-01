@@ -10,18 +10,12 @@ import '../core/location_provider.dart';
 import '../core/map_settings.dart';
 import '../core/provinces.dart';
 
-enum DownloadScope { city, province }
-
-/// 按范围固定层级：城市看街道用 z13–z16，省级只做概览 z13。
-List<int> zoomRangeForScope(DownloadScope scope, int sourceMaxZoom) {
+/// 城市离线包固定街道级层级 z13–z16，并按当前源上限夹紧。
+List<int> cityZoomRange(int sourceMaxZoom) {
   final hi = sourceMaxZoom.clamp(6, 19);
-  if (scope == DownloadScope.city) {
-    final maxZ = 16 < hi ? 16 : hi;
-    final minZ = 13 < maxZ ? 13 : maxZ;
-    return [minZ, maxZ];
-  }
-  final z = 13 < hi ? 13 : hi;
-  return [z, z];
+  final maxZ = 16 < hi ? 16 : hi;
+  final minZ = 13 < maxZ ? 13 : maxZ;
+  return [minZ, maxZ];
 }
 
 /// 在后台 isolate 中逐层统计瓦片数，避免阻塞下拉交互。
@@ -39,7 +33,6 @@ class OfflineDownloadPage extends StatefulWidget {
 }
 
 class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
-  DownloadScope _scope = DownloadScope.city;
   List<Province> _provinces = [];
   Province? _province;
   List<City> _cities = [];
@@ -77,50 +70,40 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     final cities = loaded[1] as List<City>;
     final pos = loc.position;
     City? foundCity;
-    Province? foundProvince;
     if (pos != null) {
       foundCity = findCityAt(cities, pos.latitude, pos.longitude);
-      foundProvince = findProvinceAt(provinces, pos.latitude, pos.longitude);
     }
     if (!mounted) return;
-    final scope = foundCity != null ? DownloadScope.city : DownloadScope.province;
-    final zoomRange = zoomRangeForScope(scope, maxAllowed);
-    var province = foundProvince ?? provinces.first;
-    City? city = foundCity;
+    final zoomRange = cityZoomRange(maxAllowed);
+    var province = provinces.first;
+    City city = foundCity ?? cities.first;
     if (foundCity != null) {
       province = provinces.firstWhere((e) => e.name == foundCity!.province,
           orElse: () => province);
+    } else {
+      province = provinces.firstWhere((e) => e.name == city.province,
+          orElse: () => province);
     }
-    city ??= cities.firstWhere((c) => c.province == province.name,
-        orElse: () => cities.first);
     setState(() {
       _provinces = provinces;
       _cities = cities;
       _province = province;
       _city = city;
-      _scope = scope;
       _minZoom = zoomRange[0];
       _maxZoom = zoomRange[1];
       _message = pos == null
-          ? '尚未获取当前位置，已默认选择 ${_city!.name}，可点「定位」自动识别所在城市。'
+          ? '尚未获取当前位置，已默认选择 ${city.name}，可点「定位」自动识别所在城市。'
           : foundCity == null
-              ? '当前位置未匹配到城市边界，已使用省级范围，可手动切换。'
+              ? '当前位置未匹配到城市边界，已默认选择 ${city.name}，可手动切换。'
               : null;
     });
     _scheduleEstimate();
   }
 
-  List<List<List<List<double>>>>? get _currentPolygons {
-    if (_scope == DownloadScope.city) return _city?.polygons;
-    return _province?.polygons;
-  }
+  List<List<List<List<double>>>>? get _currentPolygons => _city?.polygons;
 
-  String get _areaName {
-    if (_scope == DownloadScope.city && _city != null) {
-      return '${_city!.province} ${_city!.name}';
-    }
-    return _province?.name ?? '';
-  }
+  String get _areaName =>
+      _city == null ? '' : '${_city!.province} ${_city!.name}';
 
   /// 下拉切换只做缓存求和，真正的扫描线计算在后台进行。
   void _recompute() {
@@ -160,19 +143,6 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     });
   }
 
-  void _changeScope(DownloadScope scope) {
-    final range = zoomRangeForScope(
-      scope,
-      context.read<MapSettings>().effectiveSource.maxZoom,
-    );
-    setState(() {
-      _scope = scope;
-      _minZoom = range[0];
-      _maxZoom = range[1];
-    });
-    _scheduleEstimate();
-  }
-
   Future<void> _locate() async {
     final loc = context.read<LocationProvider>();
     final ok = await loc.start(requestIfNeeded: true);
@@ -186,23 +156,16 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     final p = await loc.acquireReliable();
     if (!mounted || p == null) return;
     final foundCity = findCityAt(_cities, p.latitude, p.longitude);
-    final foundProvince = findProvinceAt(_provinces, p.latitude, p.longitude);
-    if (foundCity == null && foundProvince == null) {
+    if (foundCity == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('当前位置不在内置边界范围内，请手动选择区域')));
+          const SnackBar(content: Text('当前位置未匹配到城市边界，请手动选择城市')));
       return;
     }
-    if (foundCity != null) {
-      _changeScope(DownloadScope.city);
-      setState(() {
-        _city = foundCity;
-        _province = _provinces.firstWhere((e) => e.name == foundCity.province,
-            orElse: () => _province ?? _provinces.first);
-      });
-    } else if (foundProvince != null) {
-      _changeScope(DownloadScope.province);
-      setState(() => _province = foundProvince);
-    }
+    setState(() {
+      _city = foundCity;
+      _province = _provinces.firstWhere((e) => e.name == foundCity.province,
+          orElse: () => _province ?? _provinces.first);
+    });
     _scheduleEstimate();
   }
 
@@ -210,9 +173,11 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     final province = _province;
     if (province == null || !_agreed || _estimate <= 0) return;
     final manager = context.read<DownloadManager>();
+    final city = _city;
+    if (city == null) return;
     final ok = await manager.enqueue(
       provinceName: province.name,
-      cityName: _scope == DownloadScope.city ? _city?.name : null,
+      cityName: city.name,
       minZoom: _minZoom,
       maxZoom: _maxZoom,
     );
@@ -220,7 +185,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(ok
             ? '「$_areaName」已加入下载队列，可继续添加其他城市'
-            : '该区域与层级已在队列中')));
+            : '该城市的下载已在队列中')));
   }
 
   Widget _queueSection(DownloadManager manager) {
@@ -315,21 +280,9 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
                   style: const TextStyle(fontSize: 10, color: Colors.grey)),
             ),
           const SizedBox(height: 12),
-          SegmentedButton<DownloadScope>(
-            segments: const [
-              ButtonSegment(
-                  value: DownloadScope.city,
-                  icon: Icon(Icons.location_city, size: 16),
-                  label: Text('当前城市')),
-              ButtonSegment(
-                  value: DownloadScope.province,
-                  icon: Icon(Icons.map, size: 16),
-                  label: Text('整个省份')),
-            ],
-            selected: {_scope},
-            onSelectionChanged: (set) => _changeScope(set.first),
-          ),
-          const SizedBox(height: 12),
+          const Text('选择要下载的城市',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+          const SizedBox(height: 8),
           Row(children: [
             Expanded(
               child: DropdownButtonFormField<Province>(
@@ -337,7 +290,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
                 isExpanded: true,
                 decoration: const InputDecoration(
                   border: OutlineInputBorder(),
-                  labelText: '省份',
+                  labelText: '省份（用于筛选城市）',
                   isDense: true,
                 ),
                 items: _provinces
@@ -347,7 +300,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
                 onChanged: (v) {
                   setState(() {
                     _province = v;
-                    if (_scope == DownloadScope.city && v != null) {
+                    if (v != null) {
                       _city = _cities.firstWhere((c) => c.province == v.name,
                           orElse: () => _cities.first);
                     }
@@ -363,26 +316,24 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
               label: const Text('定位'),
             ),
           ]),
-          if (_scope == DownloadScope.city) ...[
-            const SizedBox(height: 12),
-            DropdownButtonFormField<City>(
-              initialValue: _city,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                labelText: '城市',
-                isDense: true,
-              ),
-              items: _cities
-                  .where((c) => c.province == _province?.name)
-                  .map((c) => DropdownMenuItem(value: c, child: Text(c.name)))
-                  .toList(),
-              onChanged: (v) {
-                setState(() => _city = v);
-                _scheduleEstimate();
-              },
+          const SizedBox(height: 12),
+          DropdownButtonFormField<City>(
+            initialValue: _city,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+              labelText: '城市',
+              isDense: true,
             ),
-          ],
+            items: _cities
+                .where((c) => c.province == _province?.name)
+                .map((c) => DropdownMenuItem(value: c, child: Text(c.name)))
+                .toList(),
+            onChanged: (v) {
+              setState(() => _city = v);
+              _scheduleEstimate();
+            },
+          ),
           if (_message != null) ...[
             const SizedBox(height: 8),
             Text(_message!,
@@ -398,7 +349,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
             ),
             child: Text(
               '下载层级：z$_minZoom${_minZoom == _maxZoom ? '' : '–z$_maxZoom'}'
-              '（${_scope == DownloadScope.city ? '城市街道级' : '省级概览'}，已按范围固定）',
+              '（城市街道级，固定层级）',
               style: const TextStyle(fontSize: 13),
             ),
           ),
@@ -416,7 +367,7 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
                     style: const TextStyle(fontSize: 14)),
                 const SizedBox(height: 4),
                 Text('按每张约 15 KB 估算，约 ${(_estimate * 15 / 1024).round()} MB。'
-                    '实际以${_scope == DownloadScope.city ? '城市边界' : '省界轮廓'}与瓦片服务返回为准。',
+                    '实际以城市边界与瓦片服务返回为准。',
                     style: const TextStyle(fontSize: 11, color: Colors.grey)),
               ]),
             ),
@@ -425,7 +376,8 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
           Text(
             '提示：批量下载瓦片可能违反地图服务方的使用条款。'
             '请确认你已获得该源（或你的自定义镜像）的离线缓存授权；'
-            '下载内容仅保存在本机。下载任务在退出本页后仍会继续，可排队多个城市。',
+            '下载内容仅保存在本机。下载任务在退出本页后仍会继续，可排队多个城市；'
+            '同一城市且同一底图源只保留一份离线包，重复下载会覆盖旧包。',
             style: const TextStyle(fontSize: 11, height: 1.5),
           ),
           CheckboxListTile(
