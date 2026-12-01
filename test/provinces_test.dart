@@ -60,5 +60,21 @@ void main() {
           tiles.any((t) => t.x == holeX && t.y == holeY), isTrue);
       expect(estimateTileCount(p, 6, 6), tiles.length);
     });
+
+    test('逐层缓存估算与总量一致', () {
+      final p = squareProvince();
+      final counts = estimateTileCountsPerZoom(p.polygons, 6, 7);
+      expect(counts.length, 2);
+      expect(counts[6], tilesForProvince(p, 6).length);
+      expect(counts.values.reduce((a, b) => a + b),
+          estimateTileCount(p, 6, 7));
+    });
+
+    test('层级范围按当前源上限夹紧', () {
+      expect(clampZoomRange(10, 19, 18), [10, 18]);
+      expect(clampZoomRange(19, 19, 18), [18, 18]);
+      expect(clampZoomRange(10, 13, 19), [10, 13]);
+      expect(clampZoomRange(12, 8, 18), [12, 12]);
+    });
   });
 }

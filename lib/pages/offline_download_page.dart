@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -12,6 +14,12 @@ import '../core/mbtiles_writer.dart';
 import '../core/provinces.dart';
 import '../core/tile_downloader.dart';
 import '../core/tile_source.dart';
+
+/// 在后台 isolate 中逐层统计瓦片数，避免阻塞下拉交互。
+Map<int, int> _estimateZoomCounts(List<dynamic> args) {
+  final polygons = args[0] as List<List<List<List<double>>>>;
+  return estimateTileCountsPerZoom(polygons, args[1] as int, args[2] as int);
+}
 
 /// 从当前在线底图源下载「当前省份」的瓦片并生成离线包。
 class OfflineDownloadPage extends StatefulWidget {
@@ -32,6 +40,10 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
   int _done = 0;
   int _total = 0;
   int _estimate = 0;
+  bool _estimating = false;
+  Map<int, int> _zoomCounts = {};
+  Timer? _estimateTimer;
+  int _estimateGeneration = 0;
   String? _message;
 
   @override
@@ -40,8 +52,15 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     _init();
   }
 
+  @override
+  void dispose() {
+    _estimateTimer?.cancel();
+    super.dispose();
+  }
+
   Future<void> _init() async {
     final loc = context.read<LocationProvider>();
+    final maxAllowed = context.read<MapSettings>().effectiveSource.maxZoom;
     final list = await ProvinceRepository.load();
     final pos = loc.position;
     Province? found;
@@ -49,23 +68,55 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
       found = findProvinceAt(list, pos.latitude, pos.longitude);
     }
     if (!mounted) return;
+    final zoomRange = clampZoomRange(_minZoom, _maxZoom, maxAllowed);
     setState(() {
       _provinces = list;
       _province = found ?? _provinces.first;
+      _minZoom = zoomRange[0];
+      _maxZoom = zoomRange[1];
       _message = found == null && pos != null
           ? '当前定位不在内置省界范围内，已默认选择 ${_province!.name}，可手动切换。'
           : null;
-      _recompute();
     });
+    _scheduleEstimate();
   }
 
+  /// 下拉切换只做缓存求和，真正的扫描线计算在后台进行。
   void _recompute() {
-    final province = _province;
-    if (province == null) {
+    if (_zoomCounts.isEmpty) {
       _estimate = 0;
       return;
     }
-    _estimate = estimateTileCount(province, _minZoom, _maxZoom);
+    var total = 0;
+    for (var z = _minZoom; z <= _maxZoom; z++) {
+      total += _zoomCounts[z] ?? 0;
+    }
+    _estimate = total;
+  }
+
+  void _scheduleEstimate() {
+    final province = _province;
+    if (province == null) return;
+    _estimateTimer?.cancel();
+    final generation = ++_estimateGeneration;
+    setState(() {
+      _estimating = true;
+      _recompute();
+    });
+    final maxAllowed = context.read<MapSettings>().effectiveSource.maxZoom;
+    _estimateTimer = Timer(const Duration(milliseconds: 120), () async {
+      final counts = await compute(_estimateZoomCounts, <dynamic>[
+        province.polygons,
+        6,
+        maxAllowed,
+      ]);
+      if (!mounted || generation != _estimateGeneration) return;
+      setState(() {
+        _zoomCounts = counts;
+        _estimating = false;
+        _recompute();
+      });
+    });
   }
 
   Future<void> _locate() async {
@@ -86,10 +137,8 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
           const SnackBar(content: Text('当前位置不在内置省界范围内，请手动选择省份')));
       return;
     }
-    setState(() {
-      _province = found;
-      _recompute();
-    });
+    setState(() => _province = found);
+    _scheduleEstimate();
   }
 
   Future<void> _start() async {
@@ -97,13 +146,15 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     if (province == null || !_agreed) return;
     final settings = context.read<MapSettings>();
     final src = settings.effectiveSource;
-    final minZ = _minZoom, maxZ = _maxZoom;
+    final zoomRange = clampZoomRange(_minZoom, _maxZoom, src.maxZoom);
+    final minZ = zoomRange[0], maxZ = zoomRange[1];
+    if (minZ > maxZ || _estimate <= 0) return;
 
     setState(() {
       _busy = true;
       _cancelled = false;
       _done = 0;
-      _total = estimateTileCount(province, minZ, maxZ);
+      _total = _estimate;
     });
 
     final dir = await getApplicationDocumentsDirectory();
@@ -172,17 +223,23 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
     }
   }
 
-  Widget _zoomPicker(String label, int value, ValueChanged<int> onChanged) {
+  Widget _zoomPicker(
+    String label,
+    int value,
+    int maxAllowed,
+    ValueChanged<int> onChanged,
+  ) {
+    final upper = maxAllowed.clamp(6, 19);
     return Expanded(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(label, style: const TextStyle(fontSize: 12)),
         const SizedBox(height: 4),
         DropdownButtonFormField<int>(
-          initialValue: value,
+          initialValue: value.clamp(6, upper),
           decoration: const InputDecoration(
               border: OutlineInputBorder(), isDense: true),
           items: List.generate(
-            14,
+            upper - 5,
             (i) => i + 6,
           ).map((z) => DropdownMenuItem(value: z, child: Text('z$z'))).toList(),
           onChanged: (v) {
@@ -229,10 +286,10 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
                     .toList(),
                 onChanged: _busy
                     ? null
-                    : (v) => setState(() {
-                          _province = v;
-                          _recompute();
-                        }),
+                    : (v) {
+                        setState(() => _province = v);
+                        _scheduleEstimate();
+                      },
               ),
             ),
             const SizedBox(width: 8),
@@ -249,24 +306,29 @@ class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
           ],
           const SizedBox(height: 16),
           Row(children: [
-            _zoomPicker('最小层级', _minZoom, (v) => setState(() {
+            _zoomPicker('最小层级', _minZoom, src.maxZoom, (v) => setState(() {
                   _minZoom = v;
                   if (_maxZoom < v) _maxZoom = v;
                   _recompute();
                 })),
             const SizedBox(width: 12),
-            _zoomPicker('最大层级', _maxZoom, (v) => setState(() {
+            _zoomPicker('最大层级', _maxZoom, src.maxZoom, (v) => setState(() {
                   _maxZoom = v;
                   if (_minZoom > v) _minZoom = v;
                   _recompute();
                 })),
           ]),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text('当前源最高支持 z${src.maxZoom}，已自动限制可选范围。',
+                style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          ),
           const SizedBox(height: 16),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('预计瓦片：$_estimate 张',
+                Text(_estimating ? '正在估算瓦片数…' : '预计瓦片：$_estimate 张',
                     style: const TextStyle(fontSize: 14)),
                 const SizedBox(height: 4),
                 Text('按每张约 15 KB 估算，约 ${(_estimate * 15 / 1024).round()} MB。'

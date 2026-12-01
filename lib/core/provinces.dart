@@ -170,18 +170,34 @@ List<int> tileRangeForBounds(
   return [minX, minY, maxX, maxY];
 }
 
-/// 按省界真实轮廓（含孔洞）计算该层级需要下载的瓦片。
-/// 使用扫描线填充：逐行求边界交点，外环加入、孔洞剔除。
-Set<TileCoord> tilesForProvince(Province p, int z) {
+/// 按省界真实轮廓计算该层级需要下载的瓦片。
+Set<TileCoord> tilesForProvince(Province p, int z) =>
+    tilesForPolygons(p.polygons, z);
+
+/// 与 [tilesForProvince] 相同，但只依赖多边形数据，便于在后台 isolate 中调用。
+Set<TileCoord> tilesForPolygons(
+  List<List<List<List<double>>>> polygons,
+  int z,
+) {
   final result = <TileCoord>{};
-  final b = p.bounds;
-  final range = tileRangeForBounds(b, z);
+  double minLng = 180, minLat = 90, maxLng = -180, maxLat = -90;
+  for (final poly in polygons) {
+    for (final ring in poly) {
+      for (final pt in ring) {
+        if (pt[0] < minLng) minLng = pt[0];
+        if (pt[0] > maxLng) maxLng = pt[0];
+        if (pt[1] < minLat) minLat = pt[1];
+        if (pt[1] > maxLat) maxLat = pt[1];
+      }
+    }
+  }
+  final range = tileRangeForBounds([minLng, minLat, maxLng, maxLat], z);
   final minX = range[0], minY = range[1], maxX = range[2], maxY = range[3];
   if (minX > maxX || minY > maxY) return result;
 
   // 孔洞（如省内湖泊）通常远小于一个瓦片，瓦片级不做剔除，
   // 否则会把同时覆盖省界与孔洞的整块瓦片误删，导致离线地图出现空洞。
-  for (final poly in p.polygons) {
+  for (final poly in polygons) {
     result.addAll(_tilesForRing(poly.first, z, minX, minY, maxX, maxY));
   }
   return result;
@@ -241,4 +257,26 @@ int estimateTileCount(Province p, int minZoom, int maxZoom) {
     count += tilesForProvince(p, z).length;
   }
   return count;
+}
+
+/// 逐层缓存用：只依赖多边形，可在后台 isolate 中安全传递。
+Map<int, int> estimateTileCountsPerZoom(
+  List<List<List<List<double>>>> polygons,
+  int minZoom,
+  int maxZoom,
+) {
+  final result = <int, int>{};
+  for (var z = minZoom; z <= maxZoom; z++) {
+    result[z] = tilesForPolygons(polygons, z).length;
+  }
+  return result;
+}
+
+/// 把用户选择的层级范围夹紧到当前瓦片源支持的上限。
+/// 返回 [minZoom, maxZoom]。
+List<int> clampZoomRange(int minZoom, int maxZoom, int maxAllowed) {
+  final hi = maxAllowed.clamp(0, 19);
+  final lo = minZoom.clamp(0, hi);
+  final hiZoom = maxZoom.clamp(lo, hi);
+  return [lo, hiZoom];
 }
