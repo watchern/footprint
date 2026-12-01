@@ -1,0 +1,324 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
+
+import '../core/location_provider.dart';
+import '../core/map_settings.dart';
+import '../core/mbtiles_writer.dart';
+import '../core/provinces.dart';
+import '../core/tile_downloader.dart';
+import '../core/tile_source.dart';
+
+/// 从当前在线底图源下载「当前省份」的瓦片并生成离线包。
+class OfflineDownloadPage extends StatefulWidget {
+  const OfflineDownloadPage({super.key});
+
+  @override
+  State<OfflineDownloadPage> createState() => _OfflineDownloadPageState();
+}
+
+class _OfflineDownloadPageState extends State<OfflineDownloadPage> {
+  List<Province> _provinces = [];
+  Province? _province;
+  int _minZoom = 10;
+  int _maxZoom = 13;
+  bool _agreed = false;
+  bool _busy = false;
+  bool _cancelled = false;
+  int _done = 0;
+  int _total = 0;
+  int _estimate = 0;
+  String? _message;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    final loc = context.read<LocationProvider>();
+    final list = await ProvinceRepository.load();
+    final pos = loc.position;
+    Province? found;
+    if (pos != null) {
+      found = findProvinceAt(list, pos.latitude, pos.longitude);
+    }
+    if (!mounted) return;
+    setState(() {
+      _provinces = list;
+      _province = found ?? _provinces.first;
+      _message = found == null && pos != null
+          ? '当前定位不在内置省界范围内，已默认选择 ${_province!.name}，可手动切换。'
+          : null;
+      _recompute();
+    });
+  }
+
+  void _recompute() {
+    final province = _province;
+    if (province == null) {
+      _estimate = 0;
+      return;
+    }
+    _estimate = estimateTileCount(province, _minZoom, _maxZoom);
+  }
+
+  Future<void> _locate() async {
+    final loc = context.read<LocationProvider>();
+    final ok = await loc.start(requestIfNeeded: true);
+    if (!ok || !mounted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('无法定位，请检查系统定位权限与开关')));
+      }
+      return;
+    }
+    final p = await loc.acquireReliable();
+    if (!mounted || p == null) return;
+    final found = findProvinceAt(_provinces, p.latitude, p.longitude);
+    if (found == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('当前位置不在内置省界范围内，请手动选择省份')));
+      return;
+    }
+    setState(() {
+      _province = found;
+      _recompute();
+    });
+  }
+
+  Future<void> _start() async {
+    final province = _province;
+    if (province == null || !_agreed) return;
+    final settings = context.read<MapSettings>();
+    final src = settings.effectiveSource;
+    final minZ = _minZoom, maxZ = _maxZoom;
+
+    setState(() {
+      _busy = true;
+      _cancelled = false;
+      _done = 0;
+      _total = estimateTileCount(province, minZ, maxZ);
+    });
+
+    final dir = await getApplicationDocumentsDirectory();
+    final id = const Uuid().v4();
+    final outPath = p.join(dir.path, 'offline', '$id.mbtiles');
+    final writer = MbTilesWriter(outPath);
+    try {
+      await writer.open();
+      final tiles = <TileCoord>[];
+      for (var z = minZ; z <= maxZ; z++) {
+        tiles.addAll(tilesForProvince(province, z));
+      }
+      final res = await TileDownloader.download(
+        tiles: tiles,
+        urlTemplate: settings.effectiveUrlTemplate,
+        subdomains: src.subdomains,
+        key: settings.tiandituKey,
+        writer: writer,
+        isCancelled: () => _cancelled,
+        onProgress: (done, total) {
+          if (mounted) setState(() => _done = done);
+        },
+      );
+      if (res.cancelled) {
+        await writer.discard();
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('已取消下载')));
+        }
+        return;
+      }
+      final name = '${province.name} ${src.name} z$minZ-$maxZ';
+      await writer.finish(
+        name: name,
+        coordSystem: src.coordSystem,
+        minZoom: minZ,
+        maxZoom: maxZ,
+        tileCount: res.downloaded,
+      );
+      final countFile = File(outPath);
+      final pkg = OfflinePackage(
+        id: id,
+        name: name,
+        path: outPath,
+        coordSystem: src.coordSystem,
+        minZoom: minZ,
+        maxZoom: maxZ,
+        tileCount: res.downloaded,
+        sizeBytes: await countFile.length(),
+        importedAt: DateTime.now(),
+      );
+      await settings.addOfflinePackage(pkg);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('下载完成：${res.downloaded} 张瓦片'
+              '${res.failed > 0 ? '，${res.failed} 张失败' : ''}')));
+      Navigator.pop(context);
+    } catch (e) {
+      await writer.discard();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('下载失败：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _zoomPicker(String label, int value, ValueChanged<int> onChanged) {
+    return Expanded(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: const TextStyle(fontSize: 12)),
+        const SizedBox(height: 4),
+        DropdownButtonFormField<int>(
+          initialValue: value,
+          decoration: const InputDecoration(
+              border: OutlineInputBorder(), isDense: true),
+          items: List.generate(
+            14,
+            (i) => i + 6,
+          ).map((z) => DropdownMenuItem(value: z, child: Text('z$z'))).toList(),
+          onChanged: (v) {
+            if (v != null) onChanged(v);
+          },
+        ),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<MapSettings>();
+    final src = settings.effectiveSource;
+    final progress = _total == 0 ? 0.0 : (_done / _total).clamp(0.0, 1.0);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('下载省份离线包')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text('当前在线源：${src.name}',
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+          if (settings.usingCustomTemplate)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('镜像：${settings.effectiveUrlTemplate}',
+                  style: const TextStyle(fontSize: 10, color: Colors.grey)),
+            ),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(
+              child: DropdownButtonFormField<Province>(
+                initialValue: _province,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: '省份',
+                  isDense: true,
+                ),
+                items: _provinces
+                    .map((p) =>
+                        DropdownMenuItem(value: p, child: Text(p.name)))
+                    .toList(),
+                onChanged: _busy
+                    ? null
+                    : (v) => setState(() {
+                          _province = v;
+                          _recompute();
+                        }),
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _locate,
+              icon: const Icon(Icons.my_location, size: 18),
+              label: const Text('定位'),
+            ),
+          ]),
+          if (_message != null) ...[
+            const SizedBox(height: 8),
+            Text(_message!,
+                style: const TextStyle(fontSize: 12, color: Colors.orange)),
+          ],
+          const SizedBox(height: 16),
+          Row(children: [
+            _zoomPicker('最小层级', _minZoom, (v) => setState(() {
+                  _minZoom = v;
+                  if (_maxZoom < v) _maxZoom = v;
+                  _recompute();
+                })),
+            const SizedBox(width: 12),
+            _zoomPicker('最大层级', _maxZoom, (v) => setState(() {
+                  _maxZoom = v;
+                  if (_minZoom > v) _minZoom = v;
+                  _recompute();
+                })),
+          ]),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('预计瓦片：$_estimate 张',
+                    style: const TextStyle(fontSize: 14)),
+                const SizedBox(height: 4),
+                Text('按每张约 15 KB 估算，约 ${(_estimate * 15 / 1024).round()} MB。'
+                    '实际以省界轮廓与瓦片服务返回为准。',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                if (_estimate > 200000)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('数量较大，建议缩小层级范围。',
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context).colorScheme.error)),
+                  ),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '提示：批量下载瓦片可能违反地图服务方的使用条款。'
+            '请确认你已获得该源（或你的自定义镜像）的离线缓存授权；'
+            '下载内容仅保存在本机，本应用不承担因第三方条款产生的责任。',
+            style: const TextStyle(fontSize: 11, height: 1.5),
+          ),
+          CheckboxListTile(
+            value: _agreed,
+            onChanged: _busy ? null : (v) => setState(() => _agreed = v ?? false),
+            title: const Text('我已确认并获得该瓦片源的离线缓存授权',
+                style: TextStyle(fontSize: 12)),
+            controlAffinity: ListTileControlAffinity.leading,
+            dense: true,
+          ),
+          if (_busy) ...[
+            const SizedBox(height: 12),
+            LinearProgressIndicator(value: progress),
+            const SizedBox(height: 6),
+            Text('$_done / $_total 张${_cancelled ? '（正在取消…）' : ''}',
+                style: const TextStyle(fontSize: 12)),
+            TextButton(
+              onPressed: () => setState(() => _cancelled = true),
+              child: const Text('取消下载'),
+            ),
+          ],
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _busy || !_agreed || _province == null || _estimate == 0
+                ? null
+                : _start,
+            icon: const Icon(Icons.download),
+            label: Text(_busy ? '下载中…' : '开始下载并生成离线包'),
+          ),
+        ],
+      ),
+    );
+  }
+}

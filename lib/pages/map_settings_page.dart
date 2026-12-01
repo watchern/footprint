@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../core/map_settings.dart';
 import '../core/mbtiles.dart';
 import '../core/tile_source.dart';
+import 'offline_download_page.dart';
 
 class MapSettingsPage extends StatelessWidget {
   const MapSettingsPage({super.key});
@@ -96,8 +97,18 @@ class MapSettingsPage extends StatelessWidget {
           ],
           const Divider(height: 32),
           const _SectionTitle('离线地图包'),
-          const _Hint('支持导入 .mbtiles 文件（MBTiles 标准）。'
-              '可从地图下载工具或镜像站点获取离线包后导入，断网也能查看底图。'),
+          const _Hint('支持导入现成 .mbtiles 文件，也可从当前在线源按省份下载生成离线包。'
+              '下载前请确认已获得瓦片源的离线缓存授权。'),
+          const SizedBox(height: 8),
+          FilledButton.tonalIcon(
+            icon: const Icon(Icons.download),
+            label: const Text('下载当前省份离线包'),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => const OfflineDownloadPage()),
+            ),
+          ),
           const SizedBox(height: 8),
           FilledButton.tonalIcon(
             icon: const Icon(Icons.add),
