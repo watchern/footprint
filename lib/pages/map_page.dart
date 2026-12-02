@@ -83,7 +83,21 @@ class _MapPageState extends State<MapPage> {
     // 首次安装未授权时不强弹，待用户点「定位」/「开始记录」授权后，后续启动即可自动定位。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _autoLocateOnStart();
+      if (mounted) _showRecoveredNotice();
     });
+  }
+
+  /// 上次记录因进程被系统杀死而中断时，提示用户已恢复的轨迹。
+  void _showRecoveredNotice() {
+    final tracker = context.read<Tracker>();
+    final s = tracker.recoveredSession;
+    if (s == null) return;
+    tracker.acknowledgeRecovery();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration: const Duration(seconds: 6),
+      content: Text('上次记录被中断，已为你恢复 ${s.pointCount} 个轨迹点'
+          '（${(s.distance / 1000).toStringAsFixed(2)} km）'),
+    ));
   }
 
   /// 启动自动定位：保持默认 2km 比例尺，只把地图中心移到当前位置

@@ -9,6 +9,7 @@ import '../core/map_settings.dart';
 import '../core/tracker.dart';
 import '../widgets/style_selector.dart';
 import 'about_page.dart';
+import 'crash_log_page.dart';
 import 'data_backup_page.dart';
 import 'map_settings_page.dart';
 
@@ -154,6 +155,17 @@ class _ProfilePageState extends State<ProfilePage> {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.push(context,
                 MaterialPageRoute(builder: (_) => const DataBackupPage())),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.bug_report_outlined),
+            title: const Text('崩溃日志', style: TextStyle(fontWeight: FontWeight.w500)),
+            subtitle: const Text('排查应用异常退出的原因', style: TextStyle(fontSize: 12)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const CrashLogPage())),
           ),
         ),
         const SizedBox(height: 16),

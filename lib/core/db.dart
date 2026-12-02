@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import 'live_recording.dart';
 import 'models.dart';
 
 /// 本地 SQLite 数据库。所有数据只存在用户设备上。
@@ -21,7 +24,7 @@ class AppDb {
     final dir = await getDatabasesPath();
     _db = await openDatabase(
       p.join(dir, 'footprints.db'),
-      version: 1,
+      version: 2,
       onCreate: (db, v) async {
         await db.execute('''
           CREATE TABLE settings(
@@ -52,9 +55,27 @@ class AppDb {
             FOREIGN KEY(sessionId) REFERENCES sessions(id) ON DELETE CASCADE
           )''');
         await db.execute('CREATE INDEX idx_points_session ON points(sessionId)');
+        await _createLiveTables(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) await _createLiveTables(db);
       },
     );
     return _db!;
+  }
+
+  /// 「边记录边保存」的实时缓冲表：记录过程中分批写入，
+  /// 进程被系统杀死时已写入的点不会丢失，可在下次启动时恢复成完整记录。
+  static Future<void> _createLiveTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS live_points(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        lat REAL NOT NULL,
+        lng REAL NOT NULL,
+        ts INTEGER NOT NULL,
+        speed REAL NOT NULL DEFAULT 0,
+        altitude REAL NOT NULL DEFAULT 0
+      )''');
   }
 
   /// 通用设置项读取（键值对）
@@ -133,6 +154,111 @@ class AppDb {
       }
       await batch.commit(noResult: true);
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 实时缓冲（「边记录边保存」）
+  //
+  // 记录过程中把轨迹点分批写入 live_points 表。这样即使进程被系统杀死，
+  // 已经采集到的点也不会丢失，下次启动可以从缓冲中恢复出一条完整记录。
+  // ---------------------------------------------------------------------------
+
+  /// 开始一次新的实时记录：清空上一次残留的缓冲并记录会话元信息。
+  static Future<void> beginLiveSession({
+    required String type,
+    required int startedAt,
+  }) async {
+    final db = await _open();
+    await db.delete('live_points');
+    await setSetting('live_session', jsonEncode({
+      'type': type,
+      'startedAt': startedAt,
+    }));
+  }
+
+  /// 把一批轨迹点写入实时缓冲。
+  static Future<void> appendLivePoints(List<TrackPoint> pts) async {
+    if (pts.isEmpty) return;
+    final db = await _open();
+    final batch = db.batch();
+    for (final pt in pts) {
+      batch.insert('live_points', {
+        'lat': pt.lat,
+        'lng': pt.lng,
+        'ts': pt.ts,
+        'speed': pt.speed,
+        'altitude': pt.altitude,
+      });
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// 读取实时缓冲中的全部点（按时间升序）。
+  static Future<List<TrackPoint>> livePoints() async {
+    final db = await _open();
+    final rows = await db.query('live_points', orderBy: 'ts ASC, id ASC');
+    return rows.map((r) {
+      return TrackPoint(
+        id: r['id'] as int?,
+        sessionId: 0,
+        lat: (r['lat'] as num).toDouble(),
+        lng: (r['lng'] as num).toDouble(),
+        ts: r['ts'] as int,
+        speed: (r['speed'] as num?)?.toDouble() ?? 0,
+        altitude: (r['altitude'] as num?)?.toDouble() ?? 0,
+      );
+    }).toList();
+  }
+
+  /// 读取当前实时会话的元信息；没有进行中的会话时返回 null。
+  static Future<LiveSession?> liveSession() async {
+    final raw = await getSetting('live_session');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      return LiveSession(
+        type: m['type'] as String,
+        startedAt: (m['startedAt'] as num).toInt(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 结束实时会话：把缓冲中的点转成一条正式记录写入会话表。
+  ///
+  /// 统计口径与记录过程中完全一致；点数不足或累计里程为 0 的按既有规则不保存，
+  /// 但缓冲会被清空，不会残留脏数据。
+  static Future<Session?> commitLiveSession() async {
+    final meta = await liveSession();
+    if (meta == null) return null;
+    final pts = await livePoints();
+    final stats = computeLiveStats(pts, startedAt: meta.startedAt);
+    if (!shouldKeepLive(stats)) {
+      await clearLiveSession();
+      return null;
+    }
+    final endedAt = pts.isEmpty ? meta.startedAt : pts.last.ts;
+    final s = Session(
+      type: meta.type,
+      startedAt: meta.startedAt,
+      endedAt: endedAt,
+      distance: stats.distance,
+      duration: stats.duration,
+      maxSpeed: stats.maxSpeed,
+      avgSpeed: stats.avgSpeed,
+      pointCount: stats.pointCount,
+    );
+    await insertSession(s, pts);
+    await clearLiveSession();
+    return s;
+  }
+
+  /// 丢弃实时缓冲（放弃本次记录）。
+  static Future<void> clearLiveSession() async {
+    final db = await _open();
+    await db.delete('live_points');
+    await setSetting('live_session', '');
   }
 
   /// 汇总统计：总里程、总时长、记录次数、记录天数

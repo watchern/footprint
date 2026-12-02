@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'core/app_nav.dart';
 import 'core/app_theme.dart';
+import 'core/crash_log.dart';
 import 'core/db.dart';
 import 'core/download_manager.dart';
 import 'core/location_provider.dart';
@@ -15,6 +16,8 @@ import 'pages/profile_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 全局异常捕获：把崩溃原因写到本地日志，便于排查「应用莫名退出」
+  CrashLog.install();
   // 初始化 intl 中文日期数据（DateFormat 使用 zh_CN 等非默认 locale 时必须先初始化）
   try {
     await initializeDateFormatting('zh_CN');
@@ -22,17 +25,22 @@ Future<void> main() async {
     // 忽略：应用内的日期格式化已改为不依赖 locale 的实现
   }
   await AppDb.localId(); // 首次启动自动生成本地账号
-  runApp(const LocalFootprintsApp());
+  // 上次记录可能因进程被系统杀死而中断：从实时缓冲中恢复已采集的轨迹点
+  final tracker = Tracker();
+  await tracker.recoverIfNeeded();
+  runApp(LocalFootprintsApp(tracker: tracker));
 }
 
 class LocalFootprintsApp extends StatelessWidget {
-  const LocalFootprintsApp({super.key});
+  final Tracker tracker;
+
+  const LocalFootprintsApp({super.key, required this.tracker});
 
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => Tracker()),
+        ChangeNotifierProvider<Tracker>.value(value: tracker),
         ChangeNotifierProvider(create: (_) => LocationProvider()),
         ChangeNotifierProvider(create: (_) => MapSettings()..load()),
         ChangeNotifierProvider(
