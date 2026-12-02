@@ -187,7 +187,7 @@ class Tracker extends ChangeNotifier {
     );
   }
 
-  void _onPosition(Position p) {
+  void _onPosition(Position p, {bool force = false}) {
     if (state != TrackState.recording) return;
     final speed = (p.speed.isNaN || p.speed < 0) ? 0.0 : p.speed;
     if (p.latitude.isNaN || p.longitude.isNaN) return;
@@ -200,7 +200,7 @@ class Tracker extends ChangeNotifier {
       altitude: p.altitude.isNaN ? 0 : p.altitude,
     );
     final last = points.isEmpty ? null : points.last;
-    if (!shouldRecordPoint(last, pt)) return;
+    if (!shouldRecordPoint(last, pt, force: force)) return;
     if (last != null) {
       distance += haversine(last.lat, last.lng, pt.lat, pt.lng);
     }
@@ -250,7 +250,7 @@ class Tracker extends ChangeNotifier {
   Future<Session?> stop() async {
     // 停止前再采一次最新定位，避免轨迹终点漏在最后一个采样周期之外。
     final lastKnown = _currentPosition?.call();
-    if (lastKnown != null) _onPosition(lastKnown);
+    if (lastKnown != null) _onPosition(lastKnown, force: true);
     detachLocationStream();
     await WakelockPlus.disable();
     await RecordingService.stop();

@@ -104,7 +104,8 @@ class LocationProvider extends ChangeNotifier {
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.bestForNavigation,
         // 不再按移动距离抑制：轨迹记录需要每一次定位更新（通常约 1Hz）。
-        // 去重交给 Tracker.shouldRecordPoint，按时间戳判定，静止时的新 fix 也会保留。
+        // 抽稀交给 Tracker.shouldRecordPoint：按 2 秒最小间隔保留定位，
+        // 静止时的新 fix 仍会按该间隔保留，不按位移过滤。
         distanceFilter: 0,
       ),
     ).listen((p) {

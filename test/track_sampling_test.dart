@@ -22,14 +22,16 @@ void main() {
       expect(shouldRecordPoint(last, pt(1000, 30.0, 120.0)), isFalse);
     });
 
-    test('静止时新时间戳的定位仍要记录（不再按位移过滤）', () {
+    test('静止时每 2 秒的新定位仍要记录（不再按位移过滤）', () {
       final last = pt(1000, 30.0, 120.0);
-      expect(shouldRecordPoint(last, pt(2000, 30.0, 120.0)), isTrue);
+      expect(shouldRecordPoint(last, pt(2000, 30.0, 120.0)), isFalse);
+      expect(shouldRecordPoint(last, pt(3000, 30.0, 120.0)), isTrue);
     });
 
-    test('微小位移的新定位也要记录（旧版会丢掉这些点）', () {
+    test('微小位移的新定位按 2 秒间隔保留', () {
       final last = pt(1000, 30.0, 120.0);
-      expect(shouldRecordPoint(last, pt(2000, 30.000001, 120.000001)), isTrue);
+      expect(
+          shouldRecordPoint(last, pt(3000, 30.000001, 120.000001)), isTrue);
     });
 
     test('时间戳倒退的旧定位不记录，避免轨迹折返', () {
@@ -37,7 +39,7 @@ void main() {
       expect(shouldRecordPoint(last, pt(1000, 30.1, 120.1)), isFalse);
     });
 
-    test('连续 60 次每秒采样全部保留', () {
+    test('连续 60 次每秒采样按 2 秒间隔减半', () {
       TrackPoint? last;
       var kept = 0;
       for (var i = 0; i < 60; i++) {
@@ -47,7 +49,14 @@ void main() {
           last = next;
         }
       }
-      expect(kept, 60);
+      expect(kept, 30);
+    });
+
+    test('停止时可强制补采终点，不受 2 秒间隔限制', () {
+      final last = pt(1000, 30.0, 120.0);
+      final end = pt(1500, 30.00001, 120.00001);
+      expect(shouldRecordPoint(last, end), isFalse);
+      expect(shouldRecordPoint(last, end, force: true), isTrue);
     });
   });
 }
