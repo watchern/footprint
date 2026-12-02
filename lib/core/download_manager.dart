@@ -49,6 +49,9 @@ class DownloadTask {
   final String outputPath;
   final DateTime createdAt;
 
+  /// 源是否为卫星影像（决定深色主题下是否反色）。
+  final bool isSatellite;
+
   DownloadStatus status;
   int total;
   int done;
@@ -67,6 +70,7 @@ class DownloadTask {
     required this.coordSystem,
     required this.outputPath,
     required this.createdAt,
+    this.isSatellite = false,
     this.status = DownloadStatus.queued,
     this.total = 0,
     this.done = 0,
@@ -92,6 +96,7 @@ class DownloadTask {
         'coordSystem': coordSystem.name,
         'outputPath': outputPath,
         'createdAt': createdAt.millisecondsSinceEpoch,
+        'isSatellite': isSatellite,
         'status': status.name,
         'total': total,
         'done': done,
@@ -117,6 +122,7 @@ class DownloadTask {
         outputPath: m['outputPath'] as String,
         createdAt: DateTime.fromMillisecondsSinceEpoch(
             (m['createdAt'] as num).toInt()),
+        isSatellite: m['isSatellite'] as bool? ?? false,
         status: DownloadStatus.values.firstWhere(
           (e) => e.name == m['status'],
           orElse: () => DownloadStatus.queued,
@@ -217,6 +223,7 @@ class DownloadManager extends ChangeNotifier {
       coordSystem: src.coordSystem,
       outputPath: p.join(dir.path, 'offline', '$id.mbtiles'),
       createdAt: DateTime.now(),
+      isSatellite: src.isSatellite,
     );
     _tasks.insert(0, task);
     await _persist();
@@ -375,6 +382,7 @@ class DownloadManager extends ChangeNotifier {
         tileCount: task.done,
         sizeBytes: await file.length(),
         importedAt: DateTime.now(),
+        isSatellite: task.isSatellite,
       ));
       task.status = DownloadStatus.done;
       task.done = task.total;

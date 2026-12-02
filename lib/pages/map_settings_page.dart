@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/app_theme.dart';
 import '../core/map_settings.dart';
 import '../core/mbtiles.dart';
 import '../core/tile_source.dart';
@@ -15,11 +16,30 @@ class MapSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<MapSettings>();
+    final theme = context.watch<ThemeSettings>();
     return Scaffold(
       appBar: AppBar(title: const Text('底图与离线地图')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          const _SectionTitle('底图配色'),
+          const _Hint('深色主题下可自动把矢量底图反色为深色，'
+              '与界面更协调；卫星影像本身偏暗，保持原样。'),
+          const SizedBox(height: 8),
+          SegmentedButton<MapTintMode>(
+            segments: MapTintMode.values
+                .map((m) => ButtonSegment(
+                      value: m,
+                      label: Text(m.label),
+                    ))
+                .toList(),
+            selected: {theme.mapTintMode},
+            onSelectionChanged: (set) => theme.setMapTintMode(set.first),
+          ),
+          const SizedBox(height: 6),
+          Text(theme.mapTintMode.description,
+              style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          const SizedBox(height: 16),
           const _SectionTitle('在线底图源'),
           const _Hint('所有底图统一使用 XYZ 瓦片协议（{z}/{x}/{y}），'
               '切换源不会影响已记录的轨迹数据。'),

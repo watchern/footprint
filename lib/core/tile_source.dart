@@ -2,7 +2,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_map/flutter_map.dart';
 
 import 'geo.dart';
-
 /// 坐标系定义。
 ///
 /// 关键设计原则：**数据库中存储的永远是 WGS-84 原始 GPS 坐标**，
@@ -56,6 +55,13 @@ class TileSource {
   /// 备注说明
   final String? note;
 
+  /// 是否为卫星影像底图。
+  ///
+  /// 影像本身色调偏暗，深色主题下无需再做反色处理；
+  /// 反色反而会让影像变成「负片」，观感很差。矢量底图则相反：
+  /// 浅色栅格瓦片在深色界面里非常刺眼，需要反色成深色才协调。
+  final bool isSatellite;
+
   const TileSource({
     required this.id,
     required this.name,
@@ -67,6 +73,7 @@ class TileSource {
     this.recommended = false,
     this.maxZoom = 18,
     this.note,
+    this.isSatellite = false,
   });
 
   /// 天地图 WMTS 模板：{z}/{x}/{y} 映射为 TILEMATRIX/TILECOL/TILEROW
@@ -97,6 +104,7 @@ class TileSource {
       attribution: '© 高德地图',
       maxZoom: 19,
       note: '卫星影像 + 路网标注',
+      isSatellite: true,
     ),
     TileSource(
       id: 'tianditu',
@@ -128,6 +136,7 @@ class TileSource {
   /// [template] 为空时使用本源的默认地址（可被用户自定义镜像覆盖）。
   TileLayer toTileLayer({String? template, String? keyValue}) {
     return TileLayer(
+      // key 不含配色：切换深浅时保持瓦片层状态，已下载的瓦片无需重新拉取。
       key: ValueKey('$id-$template'),
       urlTemplate: template ?? urlTemplate,
       subdomains: subdomains,
@@ -154,6 +163,12 @@ class OfflinePackage {
   final int sizeBytes;
   final DateTime importedAt;
 
+  /// 该包是否来自卫星影像底图。
+  ///
+  /// 影像类瓦片在深色主题下不做反色（反色会变成负片），矢量类才需要。
+  /// 外部导入的包无法判断来源，一律按矢量处理。
+  final bool isSatellite;
+
   const OfflinePackage({
     required this.id,
     required this.name,
@@ -164,6 +179,7 @@ class OfflinePackage {
     required this.tileCount,
     required this.sizeBytes,
     required this.importedAt,
+    this.isSatellite = false,
   });
 
   Map<String, dynamic> toMap() => {
@@ -176,6 +192,7 @@ class OfflinePackage {
         'tileCount': tileCount,
         'sizeBytes': sizeBytes,
         'importedAt': importedAt.millisecondsSinceEpoch,
+        'isSatellite': isSatellite,
       };
 
   factory OfflinePackage.fromMap(Map<String, dynamic> m) => OfflinePackage(
@@ -192,6 +209,7 @@ class OfflinePackage {
         sizeBytes: (m['sizeBytes'] as num).toInt(),
         importedAt:
             DateTime.fromMillisecondsSinceEpoch((m['importedAt'] as num).toInt()),
+        isSatellite: m['isSatellite'] as bool? ?? false,
       );
 
   String get sizeLabel {

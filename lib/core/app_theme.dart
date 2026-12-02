@@ -6,6 +6,56 @@ import 'db.dart';
 /// 可视化风格：三套主题共享紧凑的导航节奏，只在色彩与材质层次上区分。
 enum AppStyle { nature, tech, minimal }
 
+/// 底图配色模式。
+///
+/// - [auto]：跟随主题——深色主题（深空科技）时底图自动转为深色。
+/// - [light]：始终使用浅色底图。
+/// - [dark]：始终使用深色底图。
+enum MapTintMode { auto, light, dark }
+
+extension MapTintModeMeta on MapTintMode {
+  String get id => switch (this) {
+        MapTintMode.auto => 'auto',
+        MapTintMode.light => 'light',
+        MapTintMode.dark => 'dark',
+      };
+
+  String get label => switch (this) {
+        MapTintMode.auto => '跟随主题',
+        MapTintMode.light => '始终浅色',
+        MapTintMode.dark => '始终深色',
+      };
+
+  String get description => switch (this) {
+        MapTintMode.auto => '深色主题时底图自动变深',
+        MapTintMode.light => '底图始终保持浅色',
+        MapTintMode.dark => '底图始终保持深色',
+      };
+}
+
+/// 从字符串恢复底图配色模式，未知值回退到「跟随主题」。
+MapTintMode mapTintModeFromId(String? raw) => MapTintMode.values.firstWhere(
+      (e) => e.id == raw,
+      orElse: () => MapTintMode.auto,
+    );
+
+/// 计算本次应使用的底图配色模式。
+///
+/// 纯函数，便于测试「深空科技主题 → 深色底图」这一联动规则。
+MapTintMode resolveMapTint({
+  required MapTintMode mode,
+  required bool themeIsDark,
+}) {
+  switch (mode) {
+    case MapTintMode.auto:
+      return themeIsDark ? MapTintMode.dark : MapTintMode.light;
+    case MapTintMode.light:
+      return MapTintMode.light;
+    case MapTintMode.dark:
+      return MapTintMode.dark;
+  }
+}
+
 extension AppStyleMeta on AppStyle {
   String get id => switch (this) {
         AppStyle.nature => 'nature',
@@ -43,15 +93,25 @@ AppStyle appStyleFromId(String? raw) => AppStyle.values.firstWhere(
 /// 用户外观偏好：本地持久化，切换后即时重建 MaterialApp。
 class ThemeSettings extends ChangeNotifier {
   static const _key = 'app_style';
+  static const _tintKey = 'map_tint_mode';
 
   AppStyle _style = AppStyle.nature;
   AppStyle get style => _style;
+
+  /// 底图配色模式：默认跟随主题。
+  MapTintMode _mapTintMode = MapTintMode.auto;
+  MapTintMode get mapTintMode => _mapTintMode;
+
+  /// 本次实际生效的底图配色（已结合主题深浅判断）。
+  MapTintMode get effectiveMapTint =>
+      resolveMapTint(mode: _mapTintMode, themeIsDark: _style.isDark);
 
   ThemeData get themeData => buildTheme(_style);
 
   Future<void> load() async {
     final raw = await AppDb.getSetting(_key);
     _style = appStyleFromId(raw);
+    _mapTintMode = mapTintModeFromId(await AppDb.getSetting(_tintKey));
     notifyListeners();
   }
 
@@ -60,6 +120,13 @@ class ThemeSettings extends ChangeNotifier {
     _style = value;
     notifyListeners();
     await AppDb.setSetting(_key, value.id);
+  }
+
+  Future<void> setMapTintMode(MapTintMode value) async {
+    if (_mapTintMode == value) return;
+    _mapTintMode = value;
+    notifyListeners();
+    await AppDb.setSetting(_tintKey, value.id);
   }
 }
 

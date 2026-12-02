@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../core/app_nav.dart';
+import '../core/app_theme.dart';
 import '../core/date_range.dart';
 import '../core/date_text.dart';
 import '../core/db.dart';
@@ -17,6 +18,7 @@ import '../core/mbtiles.dart';
 import '../core/models.dart';
 import '../core/scale.dart';
 import '../core/tile_source.dart';
+import '../core/tile_tint.dart';
 import '../core/tracker.dart';
 import '../widgets/altitude_panel.dart';
 import '../widgets/map_overlays.dart';
@@ -485,6 +487,7 @@ class _MapPageState extends State<MapPage> {
     _maybeReload();
     final tracker = context.watch<Tracker>();
     final settings = context.watch<MapSettings>();
+    final themeSettings = context.watch<ThemeSettings>();
     final location = context.watch<LocationProvider>();
     final sys = settings.coordSystem;
     final recording = tracker.state == TrackState.recording;
@@ -584,11 +587,18 @@ class _MapPageState extends State<MapPage> {
       ));
     }
 
+    // 底图配色：跟随主题时深色主题自动把矢量底图反色成深色；
+    // 卫星影像本身偏暗，反色会变成负片，因此保持原样。
+    final darkBase = themeSettings.effectiveMapTint == MapTintMode.dark;
+
     // 底图：离线包优先，否则在线源
-    final TileLayer baseLayer;
+    final TileLayer rawLayer;
+    final bool isSatelliteLayer;
     if (offline != null) {
       _offlineReader ??= MbTilesReader(offline.path);
-      baseLayer = TileLayer(
+      rawLayer = TileLayer(
+        // key 不含配色：切换深浅时保持瓦片层状态，已下载的瓦片无需重新拉取，
+        // 只让图层换一个滤镜重新着色。
         key: ValueKey('offline-${offline.id}'),
         tileProvider: MbTilesProvider(
           reader: _offlineReader!,
@@ -598,12 +608,19 @@ class _MapPageState extends State<MapPage> {
         userAgentPackageName: 'local.local_footprints',
         maxNativeZoom: offline.maxZoom,
       );
+      isSatelliteLayer = offline.isSatellite;
     } else {
-      baseLayer = settings.effectiveSource.toTileLayer(
+      rawLayer = settings.effectiveSource.toTileLayer(
         template: settings.effectiveUrlTemplate,
         keyValue: settings.tiandituKey,
       );
+      isSatelliteLayer = settings.effectiveSource.isSatellite;
     }
+    // 整层着色：比逐瓦片着色更顺滑，也不会在瓦片接缝处出现错位。
+    final baseLayer = tintTileLayer(
+      rawLayer,
+      dark: darkBase && !isSatelliteLayer,
+    );
 
     final attribution = offline != null
         ? '离线包：${offline.name}'
