@@ -57,6 +57,9 @@ class _MapPageState extends State<MapPage> {
   /// 是否显示历史轨迹线：默认不显示，点「全览所有轨迹」才显示，刷新清除。
   bool _showTracks = false;
 
+  /// 全览时是否隐藏底图：只保留轨迹线与标记，便于查看轨迹形状。
+  bool _hideBaseMap = false;
+
   /// 全览时的时间筛选范围；首次加载数据后默认为最早一条记录到最后一条记录。
   DateTimeRange? _trackRange;
 
@@ -213,10 +216,11 @@ class _MapPageState extends State<MapPage> {
   /// 刷新：重新加载数据，清除已显示的轨迹线与时间筛选，
   /// 并以当前比例尺（不改变缩放级别）重新定位到当前位置。
   Future<void> _refresh() async {
-    if (_showTracks || _trackRange != null) {
+    if (_showTracks || _trackRange != null || _hideBaseMap) {
       setState(() {
         _showTracks = false;
         _trackRange = null;
+        _hideBaseMap = false;
       });
     }
     await _load();
@@ -488,6 +492,14 @@ class _MapPageState extends State<MapPage> {
       await _showLocationFailureHint();
       return;
     }
+    // 从全览状态直接开始记录时恢复常规地图，避免底图仍处于隐藏状态。
+    if (_showTracks || _hideBaseMap || _trackRange != null) {
+      setState(() {
+        _showTracks = false;
+        _trackRange = null;
+        _hideBaseMap = false;
+      });
+    }
     // 先绑定采样源再置为记录中：start() 内部的 await 期间也不会漏掉定位更新。
     // 第二个参数是每秒兜底采样用的最新定位读取器。
     tracker.attachLocationStream(
@@ -661,6 +673,13 @@ class _MapPageState extends State<MapPage> {
       appBar: AppBar(
         title: const Text('我的轨迹'),
         actions: [
+          if (_showTracks)
+            IconButton(
+              icon: Icon(_hideBaseMap ? Icons.map_outlined : Icons.map),
+              tooltip: _hideBaseMap ? '显示底图' : '关闭底图',
+              onPressed: () =>
+                  setState(() => _hideBaseMap = !_hideBaseMap),
+            ),
           IconButton(
               icon: const Icon(Icons.fit_screen),
               tooltip: '全览所有轨迹',
@@ -693,14 +712,14 @@ class _MapPageState extends State<MapPage> {
             ),
           ),
           children: [
-            baseLayer,
+            if (!_hideBaseMap) baseLayer,
             CircleLayer(circles: circles),
             PolylineLayer(polylines: polylines),
             MarkerLayer(markers: markers),
-            // 左下角比例尺
+            // 左下角比例尺；关闭底图时对应来源署名也不再显示
             ScaleBar(
               maxWidth: kScaleBarMaxWidth,
-              attribution: attribution,
+              attribution: _hideBaseMap ? '' : attribution,
             ),
           ],
         ),
