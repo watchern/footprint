@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
@@ -69,7 +71,41 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.paused &&
+        state != AppLifecycleState.detached &&
+        state != AppLifecycleState.resumed) {
+      return;
+    }
+    final loc = context.read<LocationProvider>();
+    final recording = context.read<Tracker>().state == TrackState.recording;
+    if (state == AppLifecycleState.resumed) {
+      final onMapTab = context.read<AppNav>().index == 0;
+      unawaited(loc.resumeFromBackground(
+        restoreLocation: onMapTab || recording,
+        showCompass: onMapTab,
+      ));
+      return;
+    }
+    // 后台看不到方向箭头，罗盘一律停止；非记录状态连 GPS 一起停掉。
+    // 记录中保留定位流，由前台服务继续保活，轨迹不会中断。
+    unawaited(loc.pauseForBackground(keepLocation: recording));
+  }
+
   @override
   Widget build(BuildContext context) {
     final nav = context.watch<AppNav>();

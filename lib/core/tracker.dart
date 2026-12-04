@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'db.dart';
 import 'geo.dart';
@@ -132,8 +131,8 @@ class Tracker extends ChangeNotifier {
     );
 
     if (firstFix != null) _onPosition(firstFix);
-    await WakelockPlus.enable();
-    // 前台服务保活：进程拿到前台优先级，切后台/锁屏也不会被系统回收
+    // 前台服务保活：进程拿到前台优先级，切后台/锁屏也不会被系统回收。
+    // 不再额外持有唤醒锁：定位请求本身会按需唤醒设备，锁屏时 CPU 可以深度休眠。
     await RecordingService.requestNotificationPermission();
     await RecordingService.start(
       title: '正在记录 · ${typeNameOf(t)}',
@@ -252,7 +251,6 @@ class Tracker extends ChangeNotifier {
     final lastKnown = _currentPosition?.call();
     if (lastKnown != null) _onPosition(lastKnown, force: true);
     detachLocationStream();
-    await WakelockPlus.disable();
     await RecordingService.stop();
     state = TrackState.idle;
     final t = type ?? 'walk';
@@ -347,7 +345,6 @@ class Tracker extends ChangeNotifier {
   /// 放弃本次记录（不落库）
   Future<void> discard() async {
     detachLocationStream();
-    await WakelockPlus.disable();
     await RecordingService.stop();
     state = TrackState.idle;
     type = null;
@@ -366,7 +363,6 @@ class Tracker extends ChangeNotifier {
   @override
   void dispose() {
     detachLocationStream();
-    WakelockPlus.disable();
     super.dispose();
   }
 }

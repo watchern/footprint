@@ -6,6 +6,29 @@ import 'package:geolocator/geolocator.dart';
 
 import 'geo.dart';
 
+/// 罗盘刷新最小间隔（毫秒）。传感器原始事件可达 60Hz，直接 notifyListeners
+/// 会让整棵地图页面反复重建，是记录时的主要耗电来源之一。
+const int kHeadingThrottleMs = 200;
+
+/// 罗盘变化小于该角度时不刷新界面（度）
+const double kHeadingMinDeltaDegrees = 2.0;
+
+/// 是否应当把一次罗盘事件推送给界面。
+///
+/// 抽成纯函数便于单测：节流只看时间，微小抖动看角度差（按圆周最短夹角）。
+bool shouldUpdateHeading(
+  double? lastHeading,
+  double nextHeading,
+  int nowMs,
+  int? lastNotifiedMs,
+) {
+  if (lastHeading == null || lastNotifiedMs == null) return true;
+  if (nowMs - lastNotifiedMs < kHeadingThrottleMs) return false;
+  final diff = (nextHeading - lastHeading).abs() % 360;
+  final delta = diff > 180 ? 360 - diff : diff;
+  return delta >= kHeadingMinDeltaDegrees;
+}
+
 /// 位置服务：全应用唯一的 GPS 数据源。
 ///
 /// 设计要点：
@@ -66,6 +89,10 @@ class LocationProvider extends ChangeNotifier {
   StreamSubscription<Position>? _posSub;
   StreamSubscription<CompassEvent>? _compassSub;
   bool _permissionGranted = false;
+  int? _lastCompassNotifyMs;
+
+  bool get isRunning => _posSub != null;
+  bool get isCompassRunning => _compassSub != null;
 
   /// 检查定位权限是否已授予（不触发授权弹窗）
   Future<bool> hasPermission() async {
@@ -94,7 +121,10 @@ class LocationProvider extends ChangeNotifier {
   }
 
   /// 开始持续定位。若权限未授予则不弹窗，直接返回 false（由调用方决定是否请求）。
-  Future<bool> start({bool requestIfNeeded = false}) async {
+  Future<bool> start({
+    bool requestIfNeeded = false,
+    bool withCompass = true,
+  }) async {
     if (_posSub != null) return true;
     final allowed =
         requestIfNeeded ? await ensurePermission() : await hasPermission();
@@ -115,24 +145,51 @@ class LocationProvider extends ChangeNotifier {
       notifyListeners();
     }, onError: (_) {});
 
-    startCompass();
+    if (withCompass) startCompass();
     return true;
   }
 
-  /// 开始监听罗盘
+  /// 开始监听罗盘（事件按时间与角度双重节流）
   void startCompass() {
     if (_compassSub != null) return;
     try {
       _compassSub = FlutterCompass.events?.listen((e) {
         final h = e.heading;
-        if (h != null) {
-          compassHeading = h;
-          notifyListeners();
+        if (h == null) return;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        if (!shouldUpdateHeading(compassHeading, h, now, _lastCompassNotifyMs)) {
+          return;
         }
+        compassHeading = h;
+        _lastCompassNotifyMs = now;
+        notifyListeners();
       }, onError: (_) {});
     } catch (_) {
       // 设备无罗盘传感器，忽略
     }
+  }
+
+  /// 应用切到后台：罗盘一定停止（后台看不到方向箭头）；
+  /// 只有在记录中才保留 GPS，否则连定位一起停掉以省电。
+  Future<void> pauseForBackground({required bool keepLocation}) async {
+    await _compassSub?.cancel();
+    _compassSub = null;
+    if (!keepLocation) {
+      await _posSub?.cancel();
+      _posSub = null;
+    }
+  }
+
+  /// 应用回到前台：按当前页签/记录状态恢复定位与罗盘。
+  Future<void> resumeFromBackground({
+    required bool restoreLocation,
+    required bool showCompass,
+  }) async {
+    if (restoreLocation) {
+      await start(withCompass: showCompass);
+      return;
+    }
+    if (showCompass) startCompass();
   }
 
   /// 停止定位与罗盘
@@ -141,6 +198,7 @@ class LocationProvider extends ChangeNotifier {
     _posSub = null;
     await _compassSub?.cancel();
     _compassSub = null;
+    _lastCompassNotifyMs = null;
   }
 
   /// 判断一个定位是否足够新（毫秒）
