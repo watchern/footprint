@@ -1,9 +1,12 @@
 package local.local_footprints
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -12,6 +15,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHANNEL = "local.local_footprints/recording"
+        private const val LOCATION_CHANNEL = "local.local_footprints/location"
         private const val NOTIFICATION_PERMISSION_REQUEST = 0x1054
     }
 
@@ -24,6 +28,36 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         registerChannel(flutterEngine)
+        registerLocationChannel(flutterEngine)
+    }
+
+    /**
+     * 诊断「关网后无法定位」：读取系统是否启用了 GPS provider。
+     * 部分手机的定位模式被设为「低电量/仅网络」，关网后就没有任何定位源，
+     * 仅靠 Geolocator.isLocationServiceEnabled() 无法区分这种情况。
+     */
+    private fun registerLocationChannel(engine: FlutterEngine) {
+        MethodChannel(engine.dartExecutor.binaryMessenger, LOCATION_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isGpsProviderEnabled" -> {
+                        val manager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                        result.success(manager.isProviderEnabled(LocationManager.GPS_PROVIDER))
+                    }
+                    "openLocationSettings" -> {
+                        val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                        try {
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     private fun registerChannel(engine: FlutterEngine) {

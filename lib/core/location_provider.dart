@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -12,6 +13,27 @@ const int kHeadingThrottleMs = 200;
 
 /// 罗盘变化小于该角度时不刷新界面（度）
 const double kHeadingMinDeltaDegrees = 2.0;
+
+/// 无网络时 GPS 冷启动需要搜星/下载星历，10 秒常常不够。
+/// 首次取位给 20 秒，随后再监听实时流最多 40 秒。
+const Duration kOfflineFirstFixTimeout = Duration(seconds: 20);
+const Duration kOfflineStreamWaitTimeout = Duration(seconds: 40);
+
+/// 关网场景下取位失败的可操作提示。抽成纯函数便于单测。
+String offlineLocationHint({
+  required bool locationServiceEnabled,
+  required bool gpsEnabled,
+}) {
+  if (!locationServiceEnabled) {
+    return '系统定位服务未开启。请到系统设置打开定位，并选择「仅设备/GPS」或「高精度」。';
+  }
+  if (!gpsEnabled) {
+    return '当前系统定位模式没有启用 GPS（常见于「低电量/仅网络」模式）。'
+        '关闭网络后该模式无法定位，请切换到「仅设备/GPS」或「高精度」。';
+  }
+  return '正在等待 GPS 首定位：无网络时首次搜星可能需要 1～2 分钟，请到室外稍候；'
+      '也可短暂联网让设备更新辅助定位数据后再关闭。';
+}
 
 /// 是否应当把一次罗盘事件推送给界面。
 ///
@@ -94,29 +116,80 @@ class LocationProvider extends ChangeNotifier {
   bool get isRunning => _posSub != null;
   bool get isCompassRunning => _compassSub != null;
 
+  static const MethodChannel _diagnosticsChannel =
+      MethodChannel('local.local_footprints/location');
+
+  /// 系统是否启用了 GPS provider。通道不可用时保守返回 true，避免误报。
+  Future<bool> isGpsProviderEnabled() async {
+    try {
+      return await _diagnosticsChannel
+              .invokeMethod<bool>('isGpsProviderEnabled') ??
+          true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// 打开系统定位设置页（供失败提示里的「去设置」动作使用）。
+  Future<bool> openLocationSettings() async {
+    try {
+      return await _diagnosticsChannel
+              .invokeMethod<bool>('openLocationSettings') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 最近一次定位失败原因；null 表示没有已知错误。
+  String? lastError;
+
+  void _setError(String message) {
+    if (lastError == message) return;
+    lastError = message;
+    notifyListeners();
+  }
+
+  void clearError() {
+    if (lastError == null) return;
+    lastError = null;
+    notifyListeners();
+  }
+
   /// 检查定位权限是否已授予（不触发授权弹窗）
   Future<bool> hasPermission() async {
     if (_permissionGranted) return true;
-    if (!await Geolocator.isLocationServiceEnabled()) return false;
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      _setError('系统定位服务未开启，请到系统设置打开定位。');
+      return false;
+    }
     final perm = await Geolocator.checkPermission();
     _permissionGranted = perm == LocationPermission.always ||
         perm == LocationPermission.whileInUse;
+    if (!_permissionGranted) {
+      _setError('定位权限未授予，请在系统设置中允许「始终允许」或「使用应用期间允许」。');
+    }
     return _permissionGranted;
   }
 
   /// 请求定位权限（用户主动操作时调用）
   Future<bool> ensurePermission() async {
     if (_permissionGranted) return true;
-    if (!await Geolocator.isLocationServiceEnabled()) return false;
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      _setError('系统定位服务未开启，请到系统设置打开定位。');
+      return false;
+    }
     var perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.denied) {
       perm = await Geolocator.requestPermission();
     }
     if (perm == LocationPermission.denied ||
         perm == LocationPermission.deniedForever) {
+      _setError('定位权限未授予，请在系统设置中允许定位权限。');
       return false;
     }
     _permissionGranted = true;
+    clearError();
     return true;
   }
 
@@ -141,9 +214,12 @@ class LocationProvider extends ChangeNotifier {
     ).listen((p) {
       position = p;
       if (p.heading > 0) courseHeading = p.heading;
+      clearError();
       _controller.add(p);
       notifyListeners();
-    }, onError: (_) {});
+    }, onError: (e) {
+      _setError('定位流异常：$e');
+    });
 
     if (withCompass) startCompass();
     return true;
@@ -214,17 +290,22 @@ class LocationProvider extends ChangeNotifier {
     if (!await ensurePermission()) return null;
     try {
       final p = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
+        locationSettings: LocationSettings(
           accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 10),
+          timeLimit: kOfflineFirstFixTimeout,
         ),
       );
-      if (!_isFreshAt(p, maxAgeMs)) return null; // 缓存旧定位，丢弃
+      if (!_isFreshAt(p, maxAgeMs)) {
+        _setError('系统返回的是旧定位，正在等待新的 GPS 定位…');
+        return null; // 缓存旧定位，丢弃
+      }
       position = p;
+      clearError();
       _controller.add(p);
       notifyListeners();
       return p;
     } catch (_) {
+      _setError('首次取位超时或失败：无网络时 GPS 冷启动可能需要 1～2 分钟。');
       return null;
     }
   }
@@ -233,7 +314,7 @@ class LocationProvider extends ChangeNotifier {
   ///
   /// 用于「一次性取位返回了缓存旧定位」的场景：改从实时流中等待新点。
   Future<Position?> waitForFresh({
-    Duration timeout = const Duration(seconds: 10),
+    Duration timeout = kOfflineStreamWaitTimeout,
     int maxAgeMs = 10000,
   }) {
     final completer = Completer<Position?>();
@@ -244,6 +325,11 @@ class LocationProvider extends ChangeNotifier {
       if (!completer.isCompleted) completer.complete(p);
       sub?.cancel();
       timer?.cancel();
+      if (p == null) {
+        _setError('仍未收到新的 GPS 定位，请确认处于室外且系统定位模式已启用 GPS。');
+      } else {
+        clearError();
+      }
     }
 
     sub = _controller.stream.listen((p) {
@@ -259,7 +345,10 @@ class LocationProvider extends ChangeNotifier {
   /// 若取到的是缓存旧定位，则改为等待实时流下发新点。
   Future<Position?> acquireReliable({int maxAgeMs = 15000}) async {
     final p = position;
-    if (p != null && _isFreshAt(p, maxAgeMs)) return p;
+    if (p != null && _isFreshAt(p, maxAgeMs)) {
+      clearError();
+      return p;
+    }
 
     final one = await refreshOnce(maxAgeMs: maxAgeMs);
     if (one != null) return one;

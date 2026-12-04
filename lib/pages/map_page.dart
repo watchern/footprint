@@ -43,6 +43,7 @@ class _MapPageState extends State<MapPage> {
   Map<int, List<TrackPoint>> _points = {};
   final MapController _mapController = MapController();
   MbTilesReader? _offlineReader;
+  bool _startupLocateHintShown = false;
 
   /// 定位按钮是否正在获取位置
   bool _locating = false;
@@ -107,12 +108,44 @@ class _MapPageState extends State<MapPage> {
     final loc = context.read<LocationProvider>();
     // 已授权才启动定位流；未授权不弹窗（尊重按需授权约定）
     final started = await loc.start();
-    if (!started || !mounted) return;
-    await _moveToCurrent(
+    if (!mounted) return;
+    if (!started) {
+      await _showLocationFailureHint();
+      return;
+    }
+    final p = await _moveToCurrent(
       targetScaleMeters: 2000,
       requestPermission: false,
       silent: true,
+      showFailure: false,
     );
+    if (p == null && !_startupLocateHintShown) {
+      _startupLocateHintShown = true;
+      await _showLocationFailureHint();
+    }
+  }
+
+  /// 关网/首定位失败时给出可操作提示，而不是笼统地报「定位失败」。
+  Future<void> _showLocationFailureHint() async {
+    if (!mounted) return;
+    final loc = context.read<LocationProvider>();
+    final serviceOn = await Geolocator.isLocationServiceEnabled();
+    final gpsOn = await loc.isGpsProviderEnabled();
+    if (!mounted) return;
+    final needSettings = !serviceOn || !gpsOn;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration: const Duration(seconds: 12),
+      content: Text(offlineLocationHint(
+        locationServiceEnabled: serviceOn,
+        gpsEnabled: gpsOn,
+      )),
+      action: needSettings
+          ? SnackBarAction(
+              label: '去设置',
+              onPressed: () => unawaited(loc.openLocationSettings()),
+            )
+          : null,
+    ));
   }
 
   /// 切回本页或新增记录时刷新轨迹数据
@@ -370,10 +403,11 @@ class _MapPageState extends State<MapPage> {
   /// 为 null 时保留当前缩放级别不变（刷新按钮用）。
   /// [requestPermission] 为 true 时会按需申请权限（用户主动点击定位）；
   /// [silent] 为 true 时不显示 loading 与失败提示（启动自动定位用）。
-  Future<void> _moveToCurrent({
+  Future<Position?> _moveToCurrent({
     required double? targetScaleMeters,
     required bool requestPermission,
     required bool silent,
+    bool showFailure = true,
   }) async {
     if (!silent) setState(() => _locating = true);
     final loc = context.read<LocationProvider>();
@@ -381,16 +415,12 @@ class _MapPageState extends State<MapPage> {
     await loc.start(requestIfNeeded: requestPermission);
     // 取可靠坐标：拒绝系统缓存的「最后已知位置」
     final p = await loc.acquireReliable();
-    if (!mounted) return;
+    if (!mounted) return null;
     if (!silent) setState(() => _locating = false);
 
     if (p == null) {
-      if (!silent) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content:
-                Text('定位失败：未能获取到新的定位，请到室外或开启系统定位服务后重试')));
-      }
-      return;
+      if (showFailure) await _showLocationFailureHint();
+      return null;
     }
 
     final sys = context.read<MapSettings>().coordSystem;
@@ -425,9 +455,10 @@ class _MapPageState extends State<MapPage> {
     if (!silent && acc > 30) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           duration: const Duration(seconds: 5),
-          content: Text('当前定位精度约 ${acc.round()} 米，'
-              '如偏差较大请检查系统设置中是否已授予「精确位置」权限')));
+      content: Text('当前定位精度约 ${acc.round()} 米，'
+          '如偏差较大请检查系统设置中是否已授予「精确位置」权限')));
     }
+    return p;
   }
 
   /// 开始 / 停止记录
@@ -454,8 +485,7 @@ class _MapPageState extends State<MapPage> {
     final ok = await loc.start(requestIfNeeded: true);
     if (!mounted) return;
     if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('无法开始记录：请检查定位权限是否授予、系统定位服务是否开启')));
+      await _showLocationFailureHint();
       return;
     }
     // 先绑定采样源再置为记录中：start() 内部的 await 期间也不会漏掉定位更新。
