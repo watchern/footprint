@@ -533,6 +533,10 @@ class _MapPageState extends State<MapPage> {
     final location = context.watch<LocationProvider>();
     final sys = settings.coordSystem;
     final recording = tracker.state == TrackState.recording;
+    // 关闭底图后，地图空白区直接暴露出来，需跟随界面明暗；
+    // 深色空白背景上再用高亮轨迹色，避免深绿/深蓝轨迹看不清。
+    final themeIsDark = Theme.of(context).colorScheme.brightness == Brightness.dark;
+    final boostTrackColor = themeIsDark && _hideBaseMap;
 
     // 历史轨迹默认不画；点「全览」后才显示
     final polylines = <Polyline>[];
@@ -543,14 +547,15 @@ class _MapPageState extends State<MapPage> {
         polylines.add(Polyline(
           points: pts,
           strokeWidth: 4,
-          color: Color(typeColorOf(s.type)),
+          color: Color(typeDisplayColorOf(s.type, darkBackground: boostTrackColor)),
         ));
       }
     }
 
     // 记录中的实时轨迹：采样点边走边留，点与点之间连线
     final livePoints = recording ? toDisplay(tracker.points, sys) : <LatLng>[];
-    final liveColor = Color(typeColorOf(_recordType));
+    final liveColor =
+        Color(typeDisplayColorOf(_recordType, darkBackground: boostTrackColor));
     if (livePoints.length >= 2) {
       polylines.add(Polyline(
         points: livePoints,
@@ -705,6 +710,8 @@ class _MapPageState extends State<MapPage> {
             initialZoom: initialZoom,
             maxZoom: maxZoom,
             minZoom: 3,
+            // 默认 #E0E0E0 在深空主题下会变成刺眼的亮色空白
+            backgroundColor: Theme.of(context).colorScheme.surface,
             // 禁用旋转：栅格底图的文字烘焙在瓦片图片中，旋转地图时文字会一起倒转
             // 无法阅读。方向标已用罗盘指示设备朝向，无需旋转地图本身。
             interactionOptions: const InteractionOptions(

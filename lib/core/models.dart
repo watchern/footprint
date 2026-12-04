@@ -109,6 +109,19 @@ String typeNameOf(String raw) => typeNames[normalizeType(raw)] ?? raw;
 int typeColorOf(String raw) =>
     typeColors[normalizeType(raw)] ?? 0xFF185FA5;
 
+/// 深色无底图背景上的高亮轨迹色：常规配色在深色背景上对比度不足。
+const Map<String, int> darkTypeColors = {
+  'walk': 0xFFA5D66A, // 亮绿
+  'bike': 0xFF7FC4FF, // 亮蓝
+  'drive': 0xFFFFC266, // 亮橙
+};
+
+/// 按背景明暗选择轨迹显示色。纯函数，便于单测。
+int typeDisplayColorOf(String raw, {bool darkBackground = false}) {
+  if (!darkBackground) return typeColorOf(raw);
+  return darkTypeColors[normalizeType(raw)] ?? 0xFF7FC4FF;
+}
+
 double kmh(double mps) => mps * 3.6;
 
 /// 从轨迹点中计算海拔极值；忽略非有限值（损坏或缺失的高度数据）。
