@@ -155,6 +155,16 @@ class MapSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 一键切到「高德无注记」在线底图。
+  ///
+  /// 会停用当前离线包并清空自定义镜像地址——两者都会覆盖底图来源，
+  /// 不清空就看不到无注记效果。属于用户显式操作，因此可以安全执行。
+  Future<void> useNoLabelOnlineSource() async {
+    await setActiveOffline(null);
+    await setCustomUrlTemplate('');
+    await setSource('amap_nolabel');
+  }
+
   Future<void> setHideLabels(bool value) async {
     if (_hideLabels == value) return;
     _hideLabels = value;

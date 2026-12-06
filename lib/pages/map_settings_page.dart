@@ -97,14 +97,34 @@ class MapSettingsPage extends StatelessWidget {
           const _SectionTitle('底图注记'),
           SwitchListTile(
             title: const Text('隐藏建筑与道路名称'),
-            subtitle: Text(
-              s.sourceHasNoLabels
-                  ? '当前「高德无注记」底图本身不含文字，无需开启。'
-                  : s.canToggleHideLabels
-                      ? '仅对「高德矢量」生效：开启后自动改用无注记瓦片，'
-                          '地块与路网仍保留，轨迹坐标不受影响。'
-                      : '仅高德矢量在线底图支持；离线包与自定义镜像的文字'
-                          '已烘焙在瓦片里，无法单独隐藏。',
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  s.sourceHasNoLabels
+                      ? '当前「高德无注记」底图本身不含文字，无需开启。'
+                      : s.canToggleHideLabels
+                          ? '仅对「高德矢量」生效：开启后自动改用无注记瓦片，'
+                              '地块与路网仍保留，轨迹坐标不受影响。'
+                          : s.offlineMode
+                              ? '离线包自带文字，无法单独隐藏。'
+                              : '自定义镜像的文字已烘焙在瓦片里，无法单独隐藏。',
+                ),
+                // 置灰时给一条明确出路：显式切换到无注记在线底图
+                if (!s.sourceHasNoLabels && !s.canToggleHideLabels)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => s.useNoLabelOnlineSource(),
+                    child: Text(s.offlineMode
+                        ? '停用离线并切到高德无注记'
+                        : '清空镜像并切到高德无注记'),
+                  ),
+              ],
             ),
             value: s.labelsHidden,
             onChanged: s.canToggleHideLabels ? (v) => s.setHideLabels(v) : null,

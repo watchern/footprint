@@ -177,7 +177,6 @@ class _MapPageState extends State<MapPage> {
       context: context,
       showDragHandle: true,
       builder: (ctx) => _MapOptionsSheet(
-        settings: context.read<MapSettings>(),
         mode: _viewMode,
         hideLocation: _hideCurrentLocation,
         onModeChanged: (m) {
@@ -657,6 +656,12 @@ class _MapPageState extends State<MapPage> {
 
     // 当前底图（离线包优先）
     final offline = settings.activeOffline;
+    // 离线包被停用后及时释放已打开的 MBTiles 句柄
+    final reader = _offlineReader;
+    if (offline == null && reader != null) {
+      _offlineReader = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => reader.close());
+    }
     // 最大缩放：跟随当前底图源。超过此级别瓦片返回空白，必须限制。
     final maxZoom = offlineZoomLimit(
       offline?.maxZoom,
@@ -997,14 +1002,12 @@ class _RecordBar extends StatelessWidget {
 
 
 class _MapOptionsSheet extends StatefulWidget {
-  final MapSettings settings;
   final DetailViewMode mode;
   final bool hideLocation;
   final ValueChanged<DetailViewMode> onModeChanged;
   final ValueChanged<bool> onHideLocationChanged;
 
   const _MapOptionsSheet({
-    required this.settings,
     required this.mode,
     required this.hideLocation,
     required this.onModeChanged,
@@ -1019,11 +1022,11 @@ class _MapOptionsSheet extends StatefulWidget {
 class _MapOptionsSheetState extends State<_MapOptionsSheet> {
   late DetailViewMode _mode = widget.mode;
   late bool _hideLocation = widget.hideLocation;
-  late bool _hideLabels = widget.settings.labelsHidden;
 
   @override
   Widget build(BuildContext context) {
-    final settings = widget.settings;
+    // 用 watch：切换底图源/离线包后抽屉内容立即跟着更新
+    final settings = context.watch<MapSettings>();
     final noLabelSource = settings.sourceHasNoLabels;
     final canToggle = settings.canToggleHideLabels;
 
@@ -1063,24 +1066,36 @@ class _MapOptionsSheetState extends State<_MapOptionsSheet> {
               dense: true,
               contentPadding: EdgeInsets.zero,
               title: const Text('隐藏标注'),
-              subtitle: noLabelSource
-                  // 底图源本身就没有文字：恒为开启且不允许切换
-                  ? const Text('当前「高德无注记」底图本身不含文字',
-                      style: TextStyle(fontSize: 11))
-                  : canToggle
-                      ? null
-                      : Text(
-                          settings.offlineMode
-                              ? '离线包自带文字，无法单独隐藏'
-                              : '仅高德矢量在线底图可用',
-                          style: const TextStyle(fontSize: 11),
-                        ),
-              value: _hideLabels,
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    noLabelSource
+                        ? '当前「高德无注记」底图本身不含文字'
+                        : settings.offlineMode
+                            ? '离线包自带文字，无法单独隐藏'
+                            : '仅高德矢量在线底图可用',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  // 置灰时给一条明确出路：显式切换到无注记在线底图
+                  if (!noLabelSource && !canToggle)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () => settings.useNoLabelOnlineSource(),
+                      child: Text(settings.offlineMode
+                          ? '停用离线并切到高德无注记'
+                          : '切到高德无注记'),
+                    ),
+                ],
+              ),
+              value: settings.labelsHidden,
               onChanged: canToggle
-                  ? (v) async {
-                      setState(() => _hideLabels = v);
-                      await settings.setHideLabels(v);
-                    }
+                  ? (v) => settings.setHideLabels(v)
                   : null,
             ),
             SwitchListTile(
