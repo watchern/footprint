@@ -21,9 +21,17 @@ import '../core/tile_source.dart';
 import '../core/tile_tint.dart';
 import '../core/tracker.dart';
 import '../widgets/altitude_panel.dart';
+import '../widgets/detail_mode_button.dart';
 import '../widgets/map_overlays.dart';
 import '../widgets/track_range_chip.dart';
 import 'map_settings_page.dart';
+
+/// 全览时足迹点模式最多绘制的采样点数量，超出后等距抽稀，避免卡顿。
+const int kMaxOverviewDots = 2000;
+
+/// 足迹点模式下全览点的抽稀步长：超过上限才等距取样。
+int overviewStride(int total, {int maxDots = kMaxOverviewDots}) =>
+    total > maxDots ? (total / maxDots).ceil() : 1;
 
 /// 依据坐标系统一转换：数据库存 WGS-84，渲染时按底图坐标系换算
 List<LatLng> toDisplay(List<TrackPoint> pts, CoordSystem sys) => pts
@@ -59,6 +67,12 @@ class _MapPageState extends State<MapPage> {
 
   /// 全览时是否隐藏底图：只保留轨迹线与标记，便于查看轨迹形状。
   bool _hideBaseMap = false;
+
+  /// 主图显示模式：轨迹连线或逐个足迹点。
+  DetailViewMode _viewMode = DetailViewMode.track;
+
+  /// 是否隐藏当前定位箭头与精度圈（不影响轨迹记录）。
+  bool _hideCurrentLocation = false;
 
   /// 全览时的时间筛选范围；首次加载数据后默认为最早一条记录到最后一条记录。
   DateTimeRange? _trackRange;
@@ -149,6 +163,29 @@ class _MapPageState extends State<MapPage> {
             )
           : null,
     ));
+  }
+
+  void _toggleViewMode() {
+    setState(() => _viewMode = _viewMode == DetailViewMode.track
+        ? DetailViewMode.points
+        : DetailViewMode.track);
+  }
+
+  /// 右下角设置：显示模式 / 隐藏注记 / 隐藏当前定位
+  Future<void> _openMapOptions() async {
+    final result = await showDialog<_MapOptionsResult>(
+      context: context,
+      builder: (ctx) => _MapOptionsDialog(
+        settings: context.read<MapSettings>(),
+        mode: _viewMode,
+        hideLocation: _hideCurrentLocation,
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _viewMode = result.mode;
+      _hideCurrentLocation = result.hideLocation;
+    });
   }
 
   /// 切回本页或新增记录时刷新轨迹数据
@@ -540,28 +577,65 @@ class _MapPageState extends State<MapPage> {
 
     // 历史轨迹默认不画；点「全览」后才显示
     final polylines = <Polyline>[];
+    final pointCircles = <CircleMarker>[];
+    final showPoints = _viewMode == DetailViewMode.points;
+    LatLng? lastTrackPoint;
+
     if (_showTracks) {
+      // 全览可能包含上万采样点，足迹点模式下等距抽稀，避免一次性画爆
+      final total = _sessionsInRange().fold<int>(
+          0, (sum, s) => sum + (_points[s.id!]?.length ?? 0));
+      final stride = showPoints ? overviewStride(total) : 1;
       for (final s in _sessionsInRange()) {
         final pts = toDisplay(_points[s.id!] ?? [], sys);
         if (pts.length < 2) continue;
-        polylines.add(Polyline(
-          points: pts,
-          strokeWidth: 4,
-          color: Color(typeDisplayColorOf(s.type, darkBackground: boostTrackColor)),
-        ));
+        lastTrackPoint = pts.last;
+        final color =
+            Color(typeDisplayColorOf(s.type, darkBackground: boostTrackColor));
+        if (showPoints) {
+          for (var i = 0; i < pts.length; i += stride) {
+            pointCircles.add(CircleMarker(
+              point: pts[i],
+              radius: 4,
+              color: color,
+              borderColor: Colors.white.withValues(alpha: 0.75),
+              borderStrokeWidth: 1,
+              useRadiusInMeter: false,
+            ));
+          }
+        } else {
+          polylines.add(Polyline(points: pts, strokeWidth: 4, color: color));
+        }
       }
     }
 
-    // 记录中的实时轨迹：采样点边走边留，点与点之间连线
+    // 记录中的实时轨迹：轨迹模式画连线，足迹点模式逐个显示采样点
     final livePoints = recording ? toDisplay(tracker.points, sys) : <LatLng>[];
     final liveColor =
         Color(typeDisplayColorOf(_recordType, darkBackground: boostTrackColor));
     if (livePoints.length >= 2) {
-      polylines.add(Polyline(
-        points: livePoints,
-        strokeWidth: 5,
-        color: liveColor,
-      ));
+      lastTrackPoint = livePoints.last;
+      if (!showPoints) {
+        polylines.add(Polyline(
+          points: livePoints,
+          strokeWidth: 5,
+          color: liveColor,
+        ));
+      }
+    }
+    if (showPoints && livePoints.isNotEmpty) {
+      // 实时点只画最近一段，长时间记录也不会叠加过多圆
+      final from = livePoints.length > 160 ? livePoints.length - 160 : 0;
+      for (final p in livePoints.skip(from)) {
+        pointCircles.add(CircleMarker(
+          point: p,
+          radius: 4,
+          color: liveColor,
+          borderColor: Colors.white.withValues(alpha: 0.75),
+          borderStrokeWidth: 1,
+          useRadiusInMeter: false,
+        ));
+      }
     }
 
     // 当前位置（渲染层按底图坐标系换算）
@@ -572,8 +646,8 @@ class _MapPageState extends State<MapPage> {
     final curPoint = curDisp == null ? null : LatLng(curDisp[0], curDisp[1]);
 
     LatLng? center;
-    if (polylines.isNotEmpty) {
-      center = polylines.last.points.last;
+    if (lastTrackPoint != null) {
+      center = lastTrackPoint;
     } else if (curPoint != null) {
       center = curPoint;
     }
@@ -591,24 +665,9 @@ class _MapPageState extends State<MapPage> {
         .clamp(0.0, maxZoom);
 
     final markers = <Marker>[];
-    final circles = <CircleMarker>[];
+    final circles = <CircleMarker>[...pointCircles];
 
-    // 实时轨迹点：只画最近一段，避免长时间记录时叠加过多圆造成卡顿
-    if (livePoints.isNotEmpty) {
-      final from = livePoints.length > 160 ? livePoints.length - 160 : 0;
-      for (final p in livePoints.skip(from)) {
-        circles.add(CircleMarker(
-          point: p,
-          radius: 3,
-          color: liveColor.withValues(alpha: 0.85),
-          borderColor: Colors.white.withValues(alpha: 0.75),
-          borderStrokeWidth: 1,
-          useRadiusInMeter: false,
-        ));
-      }
-    }
-
-    if (curPoint != null) {
+    if (curPoint != null && !_hideCurrentLocation) {
       // 精度圈
       final acc = location.accuracy;
       if (acc != null && acc > 0) {
@@ -744,6 +803,55 @@ class _MapPageState extends State<MapPage> {
             onToggleExpanded: () =>
                 setState(() => _altitudeExpanded = !_altitudeExpanded),
             onTypeChanged: _changeRecordType,
+          ),
+        ),
+
+        // 左下角：文字直接切换「轨迹 / 足迹点」，位于比例尺上方
+        Positioned(
+          left: 10,
+          bottom: 58,
+          child: Material(
+            color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.92),
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              onTap: _toggleViewMode,
+              borderRadius: BorderRadius.circular(16),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(
+                    _viewMode == DetailViewMode.track
+                        ? Icons.timeline
+                        : Icons.scatter_plot,
+                    size: 14,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    _viewMode == DetailViewMode.track ? '轨迹' : '足迹点',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
+
+        // 右下角：地图显示设置
+        Positioned(
+          right: 12,
+          bottom: 68,
+          child: FloatingActionButton.small(
+            heroTag: 'map_options',
+            onPressed: _openMapOptions,
+            backgroundColor: Theme.of(context).colorScheme.surface,
+            foregroundColor: Theme.of(context).colorScheme.primary,
+            tooltip: '地图显示设置',
+            child: const Icon(Icons.tune),
           ),
         ),
 
@@ -884,3 +992,122 @@ class _RecordBar extends StatelessWidget {
   }
 }
 
+
+class _MapOptionsResult {
+  final DetailViewMode mode;
+  final bool hideLocation;
+
+  const _MapOptionsResult({
+    required this.mode,
+    required this.hideLocation,
+  });
+}
+
+class _MapOptionsDialog extends StatefulWidget {
+  final MapSettings settings;
+  final DetailViewMode mode;
+  final bool hideLocation;
+
+  const _MapOptionsDialog({
+    required this.settings,
+    required this.mode,
+    required this.hideLocation,
+  });
+
+  @override
+  State<_MapOptionsDialog> createState() => _MapOptionsDialogState();
+}
+
+class _MapOptionsDialogState extends State<_MapOptionsDialog> {
+  late DetailViewMode _mode = widget.mode;
+  late bool _hideLocation = widget.hideLocation;
+  late bool _hideLabels = widget.settings.sourceId == 'amap_nolabel' ||
+      (widget.settings.canHideLabels && widget.settings.hideLabels);
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = widget.settings;
+    final alreadyNoLabel = settings.sourceId == 'amap_nolabel';
+    final canHideLabels = alreadyNoLabel || settings.canHideLabels;
+
+    return AlertDialog(
+      title: const Text('地图显示设置'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('轨迹显示方式',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+            RadioGroup<DetailViewMode>(
+              groupValue: _mode,
+              onChanged: (v) {
+                if (v != null) setState(() => _mode = v);
+              },
+              child: Column(children: [
+                RadioListTile<DetailViewMode>(
+                  title: const Text('轨迹模式'),
+                  subtitle: const Text('用连线显示完整路径'),
+                  value: DetailViewMode.track,
+                  dense: true,
+                ),
+                RadioListTile<DetailViewMode>(
+                  title: const Text('足迹点模式'),
+                  subtitle: const Text('逐个显示采样点'),
+                  value: DetailViewMode.points,
+                  dense: true,
+                ),
+              ]),
+            ),
+            const Divider(),
+            SwitchListTile(
+              title: const Text('隐藏建筑与道路名称'),
+              subtitle: Text(
+                alreadyNoLabel
+                    ? '当前「高德无注记」源本身不含文字。'
+                    : canHideLabels
+                        ? '开启后使用无注记瓦片；仅高德矢量在线底图支持。'
+                        : '仅高德矢量在线底图支持；离线包与自定义镜像无法单独隐藏。',
+              ),
+              value: _hideLabels,
+              onChanged: canHideLabels
+                  ? (v) => setState(() => _hideLabels = v)
+                  : null,
+            ),
+            SwitchListTile(
+              title: const Text('隐藏当前定位'),
+              subtitle: const Text('隐藏方向标与精度圈，不影响轨迹记录'),
+              value: _hideLocation,
+              onChanged: (v) => setState(() => _hideLocation = v),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            if (!alreadyNoLabel &&
+                settings.canHideLabels &&
+                _hideLabels != settings.hideLabels) {
+              await settings.setHideLabels(_hideLabels);
+            }
+            if (context.mounted) {
+              Navigator.pop(
+                context,
+                _MapOptionsResult(
+                  mode: _mode,
+                  hideLocation: _hideLocation,
+                ),
+              );
+            }
+          },
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}
