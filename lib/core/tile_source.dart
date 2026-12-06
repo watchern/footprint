@@ -76,6 +76,13 @@ class TileSource {
     this.isSatellite = false,
   });
 
+  /// 高德无注记模板：只返回地块与路网，不烘焙建筑名/道路名/POI 名称。
+  ///
+  /// 实测 webrd 节点的 scl=2 仍带文字，必须用 wprd 节点 + ltype=3；
+  /// z=18 仍有正常瓦片，z=19 基本空白，所以最大级别与高德矢量一致为 18。
+  static const noLabelAmapTemplate =
+      'https://wprd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&style=7&x={x}&y={y}&z={z}&ltype=3';
+
   /// 天地图 WMTS 模板：{z}/{x}/{y} 映射为 TILEMATRIX/TILECOL/TILEROW
   static const tiandituTemplate =
       'https://t{s}.tianditu.gov.cn/vec_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=vec&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk={key}';
@@ -93,6 +100,16 @@ class TileSource {
       recommended: true,
       maxZoom: 18,
       note: '国内直连流畅，无需 Key，坐标为 GCJ-02',
+    ),
+    TileSource(
+      id: 'amap_nolabel',
+      name: '高德无注记',
+      urlTemplate: noLabelAmapTemplate,
+      subdomains: ['1', '2', '3', '4'],
+      coordSystem: CoordSystem.gcj02,
+      attribution: '© 高德地图',
+      maxZoom: 18,
+      note: '仅保留地块与路网，不显示建筑/道路名称；坐标为 GCJ-02',
     ),
     TileSource(
       id: 'amap_satellite',
@@ -147,6 +164,19 @@ class TileSource {
       maxNativeZoom: maxZoom,
     );
   }
+}
+
+/// 计算最终使用的瓦片模板。抽成纯函数便于单测。
+/// 优先级：自定义镜像 > 隐藏注记（仅高德矢量）> 源默认地址。
+String effectiveTemplateFor({
+  required String sourceId,
+  required String customTemplate,
+  required bool hideLabels,
+}) {
+  final custom = customTemplate.trim();
+  if (custom.isNotEmpty) return custom;
+  if (hideLabels && sourceId == 'amap') return TileSource.noLabelAmapTemplate;
+  return TileSource.byId(sourceId).urlTemplate;
 }
 
 /// 离线地图包（MBTiles）信息

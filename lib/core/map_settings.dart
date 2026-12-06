@@ -22,6 +22,9 @@ class MapSettings extends ChangeNotifier {
   /// 当前选中的离线包 id（启用离线模式）
   String? _activeOfflineId;
 
+  /// 是否隐藏底图注记（仅高德矢量在线底图支持）
+  bool _hideLabels = false;
+
   bool _loaded = false;
 
   String get sourceId => _sourceId;
@@ -30,6 +33,12 @@ class MapSettings extends ChangeNotifier {
   List<OfflinePackage> get offlinePackages => List.unmodifiable(_offlinePackages);
   String? get activeOfflineId => _activeOfflineId;
   bool get loaded => _loaded;
+  bool get hideLabels => _hideLabels;
+
+  /// 开关可用的前提：当前是高德矢量在线底图且没有自定义镜像。
+  /// 离线包文字烘焙在瓦片里，无法单靠开关去掉。
+  bool get canHideLabels =>
+      !offlineMode && _sourceId == 'amap' && !usingCustomTemplate;
 
   OfflinePackage? get activeOffline {
     if (_activeOfflineId == null) return null;
@@ -49,11 +58,12 @@ class MapSettings extends ChangeNotifier {
   CoordSystem get coordSystem =>
       activeOffline?.coordSystem ?? source.coordSystem;
 
-  /// 当前生效的瓦片 URL 模板（考虑用户自定义镜像）
-  String get effectiveUrlTemplate {
-    if (_customUrlTemplate.trim().isEmpty) return source.urlTemplate;
-    return _customUrlTemplate.trim();
-  }
+  /// 当前生效的瓦片 URL 模板（考虑自定义镜像与隐藏注记）
+  String get effectiveUrlTemplate => effectiveTemplateFor(
+        sourceId: _sourceId,
+        customTemplate: _customUrlTemplate,
+        hideLabels: _hideLabels,
+      );
 
   /// 是否使用了自定义镜像地址
   bool get usingCustomTemplate => _customUrlTemplate.trim().isNotEmpty;
@@ -93,6 +103,7 @@ class MapSettings extends ChangeNotifier {
       }
     }
     _activeOfflineId = await get('map_active_offline');
+    _hideLabels = await get('map_hide_labels') == '1';
     _loaded = true;
     notifyListeners();
   }
@@ -109,6 +120,13 @@ class MapSettings extends ChangeNotifier {
   Future<void> setCustomUrlTemplate(String tpl) async {
     _customUrlTemplate = tpl.trim();
     await _set('map_custom_url', _customUrlTemplate);
+    notifyListeners();
+  }
+
+  Future<void> setHideLabels(bool value) async {
+    if (_hideLabels == value) return;
+    _hideLabels = value;
+    await _set('map_hide_labels', value ? '1' : '0');
     notifyListeners();
   }
 
