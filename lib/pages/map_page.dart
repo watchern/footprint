@@ -171,11 +171,12 @@ class _MapPageState extends State<MapPage> {
         : DetailViewMode.track);
   }
 
-  /// 右下角设置：显示模式 / 隐藏注记 / 隐藏当前定位（改动即时生效）
+  /// 右下角设置：底部抽屉，改动即时生效，关闭即保存
   Future<void> _openMapOptions() async {
-    await showDialog<void>(
+    await showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => _MapOptionsDialog(
+      showDragHandle: true,
+      builder: (ctx) => _MapOptionsSheet(
         settings: context.read<MapSettings>(),
         mode: _viewMode,
         hideLocation: _hideCurrentLocation,
@@ -995,14 +996,14 @@ class _RecordBar extends StatelessWidget {
 
 
 
-class _MapOptionsDialog extends StatefulWidget {
+class _MapOptionsSheet extends StatefulWidget {
   final MapSettings settings;
   final DetailViewMode mode;
   final bool hideLocation;
   final ValueChanged<DetailViewMode> onModeChanged;
   final ValueChanged<bool> onHideLocationChanged;
 
-  const _MapOptionsDialog({
+  const _MapOptionsSheet({
     required this.settings,
     required this.mode,
     required this.hideLocation,
@@ -1011,11 +1012,11 @@ class _MapOptionsDialog extends StatefulWidget {
   });
 
   @override
-  State<_MapOptionsDialog> createState() => _MapOptionsDialogState();
+  State<_MapOptionsSheet> createState() => _MapOptionsSheetState();
 }
 
-/// 紧凑版显示设置：分段切换 + 两个开关，改动即时生效，只需一个「完成」。
-class _MapOptionsDialogState extends State<_MapOptionsDialog> {
+/// 底部抽屉版显示设置：无标题、无按钮，改动即时生效，关闭即视为保存。
+class _MapOptionsSheetState extends State<_MapOptionsSheet> {
   late DetailViewMode _mode = widget.mode;
   late bool _hideLocation = widget.hideLocation;
   late bool _hideLabels = widget.settings.sourceId == 'amap_nolabel' ||
@@ -1027,67 +1028,67 @@ class _MapOptionsDialogState extends State<_MapOptionsDialog> {
     final alreadyNoLabel = settings.sourceId == 'amap_nolabel';
     final canHideLabels = alreadyNoLabel || settings.canHideLabels;
 
-    return AlertDialog(
-      title: const Text('显示设置'),
-      contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SegmentedButton<DetailViewMode>(
-            showSelectedIcon: false,
-            style: const ButtonStyle(visualDensity: VisualDensity.compact),
-            segments: const [
-              ButtonSegment(
-                value: DetailViewMode.track,
-                icon: Icon(Icons.timeline, size: 16),
-                label: Text('轨迹'),
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<DetailViewMode>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                segments: const [
+                  ButtonSegment(
+                    value: DetailViewMode.track,
+                    icon: Icon(Icons.timeline, size: 16),
+                    label: Text('轨迹'),
+                  ),
+                  ButtonSegment(
+                    value: DetailViewMode.points,
+                    icon: Icon(Icons.scatter_plot, size: 16),
+                    label: Text('足迹点'),
+                  ),
+                ],
+                selected: {_mode},
+                onSelectionChanged: (set) {
+                  setState(() => _mode = set.first);
+                  widget.onModeChanged(set.first);
+                },
               ),
-              ButtonSegment(
-                value: DetailViewMode.points,
-                icon: Icon(Icons.scatter_plot, size: 16),
-                label: Text('足迹点'),
-              ),
-            ],
-            selected: {_mode},
-            onSelectionChanged: (set) {
-              setState(() => _mode = set.first);
-              widget.onModeChanged(set.first);
-            },
-          ),
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('隐藏标注'),
-            subtitle: canHideLabels
-                ? null
-                : const Text('仅高德矢量在线底图可用',
-                    style: TextStyle(fontSize: 11)),
-            value: _hideLabels,
-            onChanged: canHideLabels
-                ? (v) async {
-                    setState(() => _hideLabels = v);
-                    if (!alreadyNoLabel) await settings.setHideLabels(v);
-                  }
-                : null,
-          ),
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('隐藏定位'),
-            value: _hideLocation,
-            onChanged: (v) {
-              setState(() => _hideLocation = v);
-              widget.onHideLocationChanged(v);
-            },
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('完成'),
+            ),
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: const Text('隐藏标注'),
+              subtitle: canHideLabels
+                  ? null
+                  : const Text('仅高德矢量在线底图可用',
+                      style: TextStyle(fontSize: 11)),
+              value: _hideLabels,
+              onChanged: canHideLabels
+                  ? (v) async {
+                      setState(() => _hideLabels = v);
+                      if (!alreadyNoLabel) await settings.setHideLabels(v);
+                    }
+                  : null,
+            ),
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: const Text('隐藏定位'),
+              value: _hideLocation,
+              onChanged: (v) {
+                setState(() => _hideLocation = v);
+                widget.onHideLocationChanged(v);
+              },
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
