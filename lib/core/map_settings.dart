@@ -5,6 +5,21 @@ import 'package:flutter/foundation.dart';
 import 'db.dart';
 import 'tile_source.dart';
 
+/// 计算「隐藏标注」是否实际生效（纯函数，便于单测）。
+///
+/// - [offlineMode]：离线底图自带文字，与在线源无关；
+/// - [sourceHasNoLabels]：底图源本身就不含文字（如高德无注记），恒为生效；
+/// - [canToggle]：只有可手动切换的源才受用户偏好 [flag] 影响。
+bool resolveLabelsHidden({
+  required bool offlineMode,
+  required bool sourceHasNoLabels,
+  required bool canToggle,
+  required bool flag,
+}) {
+  if (offlineMode) return false;
+  return sourceHasNoLabels || (canToggle && flag);
+}
+
 /// 底图设置：源选择、自定义镜像、离线包管理。
 /// 全部存储在本地 settings 表，无任何云端同步。
 class MapSettings extends ChangeNotifier {
@@ -33,12 +48,29 @@ class MapSettings extends ChangeNotifier {
   List<OfflinePackage> get offlinePackages => List.unmodifiable(_offlinePackages);
   String? get activeOfflineId => _activeOfflineId;
   bool get loaded => _loaded;
+
+  /// 用户保存的「隐藏标注」偏好（仅对高德矢量有意义）
   bool get hideLabels => _hideLabels;
 
-  /// 开关可用的前提：当前是高德矢量在线底图且没有自定义镜像。
+  /// 当前源本身就不含文字（高德无注记）
+  bool get sourceHasNoLabels => _sourceId == 'amap_nolabel';
+
+  /// 「隐藏标注」是否可手动切换：需为高德矢量在线底图且没有自定义镜像。
   /// 离线包文字烘焙在瓦片里，无法单靠开关去掉。
-  bool get canHideLabels =>
+  bool get canToggleHideLabels =>
       !offlineMode && _sourceId == 'amap' && !usingCustomTemplate;
+
+  /// 「隐藏标注」当前是否实际生效。
+  ///
+  /// - 离线底图：与在线源无关，视为不生效（离线包自带文字）；
+  /// - 高德无注记：底图本来就没有文字，恒为生效；
+  /// - 高德矢量：按用户保存的偏好。
+  bool get labelsHidden => resolveLabelsHidden(
+        offlineMode: offlineMode,
+        sourceHasNoLabels: sourceHasNoLabels,
+        canToggle: canToggleHideLabels,
+        flag: _hideLabels,
+      );
 
   OfflinePackage? get activeOffline {
     if (_activeOfflineId == null) return null;

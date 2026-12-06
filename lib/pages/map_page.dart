@@ -1019,14 +1019,13 @@ class _MapOptionsSheet extends StatefulWidget {
 class _MapOptionsSheetState extends State<_MapOptionsSheet> {
   late DetailViewMode _mode = widget.mode;
   late bool _hideLocation = widget.hideLocation;
-  late bool _hideLabels = widget.settings.sourceId == 'amap_nolabel' ||
-      (widget.settings.canHideLabels && widget.settings.hideLabels);
+  late bool _hideLabels = widget.settings.labelsHidden;
 
   @override
   Widget build(BuildContext context) {
     final settings = widget.settings;
-    final alreadyNoLabel = settings.sourceId == 'amap_nolabel';
-    final canHideLabels = alreadyNoLabel || settings.canHideLabels;
+    final noLabelSource = settings.sourceHasNoLabels;
+    final canToggle = settings.canToggleHideLabels;
 
     return SafeArea(
       top: false,
@@ -1064,15 +1063,23 @@ class _MapOptionsSheetState extends State<_MapOptionsSheet> {
               dense: true,
               contentPadding: EdgeInsets.zero,
               title: const Text('隐藏标注'),
-              subtitle: canHideLabels
-                  ? null
-                  : const Text('仅高德矢量在线底图可用',
-                      style: TextStyle(fontSize: 11)),
+              subtitle: noLabelSource
+                  // 底图源本身就没有文字：恒为开启且不允许切换
+                  ? const Text('当前「高德无注记」底图本身不含文字',
+                      style: TextStyle(fontSize: 11))
+                  : canToggle
+                      ? null
+                      : Text(
+                          settings.offlineMode
+                              ? '离线包自带文字，无法单独隐藏'
+                              : '仅高德矢量在线底图可用',
+                          style: const TextStyle(fontSize: 11),
+                        ),
               value: _hideLabels,
-              onChanged: canHideLabels
+              onChanged: canToggle
                   ? (v) async {
                       setState(() => _hideLabels = v);
-                      if (!alreadyNoLabel) await settings.setHideLabels(v);
+                      await settings.setHideLabels(v);
                     }
                   : null,
             ),

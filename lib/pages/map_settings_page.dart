@@ -98,19 +98,16 @@ class MapSettingsPage extends StatelessWidget {
           SwitchListTile(
             title: const Text('隐藏建筑与道路名称'),
             subtitle: Text(
-              s.sourceId == 'amap_nolabel'
-                  ? '当前「高德无注记」源本身不含文字，无需开启。'
-                  : s.canHideLabels
+              s.sourceHasNoLabels
+                  ? '当前「高德无注记」底图本身不含文字，无需开启。'
+                  : s.canToggleHideLabels
                       ? '仅对「高德矢量」生效：开启后自动改用无注记瓦片，'
                           '地块与路网仍保留，轨迹坐标不受影响。'
                       : '仅高德矢量在线底图支持；离线包与自定义镜像的文字'
                           '已烘焙在瓦片里，无法单独隐藏。',
             ),
-            value: s.sourceId == 'amap_nolabel' ||
-                (s.canHideLabels && s.hideLabels),
-            onChanged: s.sourceId == 'amap_nolabel' || !s.canHideLabels
-                ? null
-                : (v) => s.setHideLabels(v),
+            value: s.labelsHidden,
+            onChanged: s.canToggleHideLabels ? (v) => s.setHideLabels(v) : null,
           ),
           const SizedBox(height: 12),
           const _SectionTitle('自定义镜像地址'),
