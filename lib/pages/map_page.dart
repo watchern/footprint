@@ -171,21 +171,22 @@ class _MapPageState extends State<MapPage> {
         : DetailViewMode.track);
   }
 
-  /// 右下角设置：显示模式 / 隐藏注记 / 隐藏当前定位
+  /// 右下角设置：显示模式 / 隐藏注记 / 隐藏当前定位（改动即时生效）
   Future<void> _openMapOptions() async {
-    final result = await showDialog<_MapOptionsResult>(
+    await showDialog<void>(
       context: context,
       builder: (ctx) => _MapOptionsDialog(
         settings: context.read<MapSettings>(),
         mode: _viewMode,
         hideLocation: _hideCurrentLocation,
+        onModeChanged: (m) {
+          if (mounted) setState(() => _viewMode = m);
+        },
+        onHideLocationChanged: (v) {
+          if (mounted) setState(() => _hideCurrentLocation = v);
+        },
       ),
     );
-    if (result == null || !mounted) return;
-    setState(() {
-      _viewMode = result.mode;
-      _hideCurrentLocation = result.hideLocation;
-    });
   }
 
   /// 切回本页或新增记录时刷新轨迹数据
@@ -993,31 +994,27 @@ class _RecordBar extends StatelessWidget {
 }
 
 
-class _MapOptionsResult {
-  final DetailViewMode mode;
-  final bool hideLocation;
-
-  const _MapOptionsResult({
-    required this.mode,
-    required this.hideLocation,
-  });
-}
 
 class _MapOptionsDialog extends StatefulWidget {
   final MapSettings settings;
   final DetailViewMode mode;
   final bool hideLocation;
+  final ValueChanged<DetailViewMode> onModeChanged;
+  final ValueChanged<bool> onHideLocationChanged;
 
   const _MapOptionsDialog({
     required this.settings,
     required this.mode,
     required this.hideLocation,
+    required this.onModeChanged,
+    required this.onHideLocationChanged,
   });
 
   @override
   State<_MapOptionsDialog> createState() => _MapOptionsDialogState();
 }
 
+/// 紧凑版显示设置：分段切换 + 两个开关，改动即时生效，只需一个「完成」。
 class _MapOptionsDialogState extends State<_MapOptionsDialog> {
   late DetailViewMode _mode = widget.mode;
   late bool _hideLocation = widget.hideLocation;
@@ -1031,81 +1028,64 @@ class _MapOptionsDialogState extends State<_MapOptionsDialog> {
     final canHideLabels = alreadyNoLabel || settings.canHideLabels;
 
     return AlertDialog(
-      title: const Text('地图显示设置'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('轨迹显示方式',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-            RadioGroup<DetailViewMode>(
-              groupValue: _mode,
-              onChanged: (v) {
-                if (v != null) setState(() => _mode = v);
-              },
-              child: Column(children: [
-                RadioListTile<DetailViewMode>(
-                  title: const Text('轨迹模式'),
-                  subtitle: const Text('用连线显示完整路径'),
-                  value: DetailViewMode.track,
-                  dense: true,
-                ),
-                RadioListTile<DetailViewMode>(
-                  title: const Text('足迹点模式'),
-                  subtitle: const Text('逐个显示采样点'),
-                  value: DetailViewMode.points,
-                  dense: true,
-                ),
-              ]),
-            ),
-            const Divider(),
-            SwitchListTile(
-              title: const Text('隐藏建筑与道路名称'),
-              subtitle: Text(
-                alreadyNoLabel
-                    ? '当前「高德无注记」源本身不含文字。'
-                    : canHideLabels
-                        ? '开启后使用无注记瓦片；仅高德矢量在线底图支持。'
-                        : '仅高德矢量在线底图支持；离线包与自定义镜像无法单独隐藏。',
+      title: const Text('显示设置'),
+      contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SegmentedButton<DetailViewMode>(
+            showSelectedIcon: false,
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            segments: const [
+              ButtonSegment(
+                value: DetailViewMode.track,
+                icon: Icon(Icons.timeline, size: 16),
+                label: Text('轨迹'),
               ),
-              value: _hideLabels,
-              onChanged: canHideLabels
-                  ? (v) => setState(() => _hideLabels = v)
-                  : null,
-            ),
-            SwitchListTile(
-              title: const Text('隐藏当前定位'),
-              subtitle: const Text('隐藏方向标与精度圈，不影响轨迹记录'),
-              value: _hideLocation,
-              onChanged: (v) => setState(() => _hideLocation = v),
-            ),
-          ],
-        ),
+              ButtonSegment(
+                value: DetailViewMode.points,
+                icon: Icon(Icons.scatter_plot, size: 16),
+                label: Text('足迹点'),
+              ),
+            ],
+            selected: {_mode},
+            onSelectionChanged: (set) {
+              setState(() => _mode = set.first);
+              widget.onModeChanged(set.first);
+            },
+          ),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('隐藏标注'),
+            subtitle: canHideLabels
+                ? null
+                : const Text('仅高德矢量在线底图可用',
+                    style: TextStyle(fontSize: 11)),
+            value: _hideLabels,
+            onChanged: canHideLabels
+                ? (v) async {
+                    setState(() => _hideLabels = v);
+                    if (!alreadyNoLabel) await settings.setHideLabels(v);
+                  }
+                : null,
+          ),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('隐藏定位'),
+            value: _hideLocation,
+            onChanged: (v) {
+              setState(() => _hideLocation = v);
+              widget.onHideLocationChanged(v);
+            },
+          ),
+        ],
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () async {
-            if (!alreadyNoLabel &&
-                settings.canHideLabels &&
-                _hideLabels != settings.hideLabels) {
-              await settings.setHideLabels(_hideLabels);
-            }
-            if (context.mounted) {
-              Navigator.pop(
-                context,
-                _MapOptionsResult(
-                  mode: _mode,
-                  hideLocation: _hideLocation,
-                ),
-              );
-            }
-          },
-          child: const Text('保存'),
+          child: const Text('完成'),
         ),
       ],
     );
